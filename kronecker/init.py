@@ -45,3 +45,41 @@ def init_kron_banks(
     with torch.no_grad():
         A.normal_(0.0, std_a, generator=generator)
         B.normal_(0.0, std_b, generator=generator)
+
+
+def init_kron_triple(
+    A: torch.Tensor,
+    B: torch.Tensor,
+    C: torch.Tensor,
+    mode: str = "asymmetric",
+    generator: torch.Generator | None = None,
+) -> None:
+    """Initialize a 3-factor bank triple ``(…, m1, n1), (…, m2, n2), (…, m3, n3)``.
+
+    Extends the asymmetric-saddle logic to three multiplicands: the two
+    upstream factors (A, B) start at Xavier-ish scale so the LAST factor's
+    gradient (proportional to A and B signals) is healthy from step 0; C
+    starts near zero, so the effective 3-way product ``A (x) B (x) C`` — and
+    hence the residual contribution — begins near zero and grows. With all
+    three at tiny symmetric noise, every product-gradient starts ~0.02^2 and
+    the layer is paralyzed (same trap, cubed).
+
+    modes:
+        asymmetric: A ~ N(0, 1/sqrt(n1)), B ~ N(0, 1/sqrt(n2)), C ~ N(0, 1e-3)
+        symmetric:  all ~ N(0, 0.02)          -- the trap, for ablations
+        kaiming:    all ~ N(0, sqrt(2/n_i))   -- variance-matched, symmetric
+    """
+    if A.ndim < 2 or B.ndim < 2 or C.ndim < 2:
+        raise ValueError("each bank must be (…, rows, cols)")
+    n1, n2, n3 = A.shape[-1], B.shape[-1], C.shape[-1]
+    if mode == "asymmetric":
+        scales = (1.0 / math.sqrt(n1), 1.0 / math.sqrt(n2), 1e-3)
+    elif mode == "symmetric":
+        scales = (0.02, 0.02, 0.02)
+    elif mode == "kaiming":
+        scales = (math.sqrt(2.0 / n1), math.sqrt(2.0 / n2), math.sqrt(2.0 / n3))
+    else:
+        raise ValueError(f"unknown init mode: {mode}")
+    with torch.no_grad():
+        for bank, std in zip((A, B, C), scales):
+            bank.normal_(0.0, std, generator=generator)
