@@ -16,7 +16,7 @@ prototype published as an open RFC, not a finished model.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pytest -q                  # 52 tests, ~2 s on CPU
+pytest -q                  # 72 tests, ~2 s on CPU
 python verify_math.py      # must exit 0
 ```
 

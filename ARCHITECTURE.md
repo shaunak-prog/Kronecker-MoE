@@ -125,5 +125,95 @@ python verify_math.py && pytest -q                 # claims 1-2
 python train_toy.py                                # claim 3 (gates)
 python bench.py --with-train                       # claim 3 (tables)
 python train_peer.py                               # claim 4 (probes)
+python train_toy.py --ffn kronecker3               # V1 overfit gate
+python train_toy.py --ffn kronecker-hier --task domainfacts   # V2 gate
 python train_lm.py --ffn kronecker --data tinystories --steps 4000   # overnight
 ```
+
+## 9. Three-factor Kronecker (V1): the multilinear operator
+
+For triples `A (m1,n1), B (m2,n2), C (m3,n3)`:
+
+```
+W = Σ_r A_r ⊗ (B_r ⊗ C_r)      d_out = m1·m2·m3,  d_in = n1·n2·n3
+```
+
+`torch.kron` is associative, and with our **row-major** convention the
+three-mode identity holds exactly as in §1 generalized:
+
+```
+X = x.reshape(n1, n2, n3)                  # row-major 3-D tensor
+Y = X ×₁A ×₂B ×₃C                          # mode-product per factor
+y = Y.reshape(m1·m2·m3)  ==  W @ x
+```
+
+Implementation (`kronecker_apply3`): three chained einsums, intermediates
+`(N,r,m1,n2,n3) → (N,r,m1,m2,n3) → (N,r,m1,m2,m3)`; the effective matrix is
+still never built. FP64 equivalence vs materialized nested kron (and gradient
+equivalence) is pinned in `tests/test_math3.py`.
+
+**Storage/FLOP geometry at the flagship size (4096×4096, r=1):**
+
+| factors | block shapes | params | FLOPs/token (MACs) |
+|---|---|---|---|
+| dense | one (4096,4096) | 16.7M | 16.7M |
+| 2-factor | (64,64)+(64,64) | 8,192 | ~2.1M |
+| 3-factor | (16,16)×3 | **768** | ~197K |
+
+Two consequences to respect:
+
+1. **Gradient scale cascade.** `∇C ∝ A·B·δ` but `∇A ∝ B·C·δ` — with three
+   multiplicands, the "healthy-direction" asymmetry matters even more. Measured
+   step-0 `|∇C|`: asymmetric init beats symmetric-noise init by ~**6 orders of
+   magnitude** (`tests/test_layer3.py`), yet absolute gradients remain ~1e-8 —
+   deep factorizations are trainable but need asymmetric init + likely larger
+   effective LR on the last factor at scale.
+2. **Hardware hostility increases.** 16×16 mode-products are worse Tensor-Core
+   fodder than 64×64; V1 is a *memory/expressivity* knob, not a speed knob.
+   Rank-1 B/C with rank-r A is supported by the broadcast path in
+   `layer3._apply3` (the V2 form; equivalence tested).
+
+`profile(..., factors=3)` and `factor_triple()` do all the accounting;
+`dims` picks nearest-cube factorizations (4096→16³, 14336→14·32·32,
+primes→(1,1,d) gracefully).
+
+## 10. Hierarchical routing (V2): base × domain × conditioned specialist
+
+`HierarchicalKroneckerMoEMLP` implements `W_{i,j} = (Σ_t A_t) ⊗ B_i ⊗ C_{i,j}`:
+
+| bank | shape | role | routing |
+|---|---|---|---|
+| A | `(r_base, m1, n1)` | always-on base ("shared substrate") | none |
+| B | `(N_D, m2, n2)` | 1st-level experts = domains | coarse Linear router, top-k_D |
+| C | `(N_D, N_S, m3, n3)` | 2nd-level experts | fine router `(d, N_D, N_S)`, logits per (token, domain); top-k_S **within the chosen domain only** |
+
+- Gate weight per token = `p_B(i) · p̂_C(j|i)` (fine probs renormalized over
+  the domain's children — structurally the candidate set cannot leak across
+  domains; asserted in `tests/test_layer3.py`).
+- Dual aux losses: Switch balance over domains + token-share-weighted
+  within-domain balance over specialists (`last_aux_coarse/fine`), summed for
+  the generic `last_aux` interface.
+- Virtual-expert economics: `N_D·N_S` behavioral experts from
+  `N_D + N_D·N_S + 1` blocks because the expensive factor (C) is 16×16-class
+  at llama dims — `bench.py` reports 1024 virtual experts @ 111,582× vs the
+  equivalent dense-expert MoE.
+
+**The specialization finding (kept because it's real).** On
+cross-domain-ambiguous key→value facts, V2 reaches 100% accuracy, but
+coarse-router↔true-domain consistency ranges 25–75% across seeds: the
+residual stream already encodes the domain at every position, so *any*
+partition of the (domain, key) space solves the task. The tree makes
+domain-conditioned capacity cheap and structurally available; it does not, by
+itself, make experts semantically interpretable. Alignment mechanisms
+(contrastive coarse loss, EM-style assignment, aux schedules) are open
+questions — see ROADMAP phase R.
+
+## 11. Choosing a lineage
+
+- Start and baseline with **2-factor CORE** — best-understood gradients,
+  biggest blocks, the lineage every phase-4 curve needs as its primary point.
+- Use **V1** as the compression ablation knob (same router, r·storage ↓ ~10×)
+  and measure the loss-vs-storage Pareto, not assumptions.
+- Use **V2** when the goal is expert *count* per byte (routing economics,
+  domain-conditioned capacity) — e.g., the edge-deployment pitch — and treat
+  semantic alignment as a research target, never a claim.
