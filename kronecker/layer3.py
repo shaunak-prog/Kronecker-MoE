@@ -173,6 +173,7 @@ class HierarchicalKroneckerMoEMLP(nn.Module, _SwiGLU3Mixin):
         self.fine = nn.Parameter(torch.randn(d_model, n_domains, n_specialists) * 0.02)
         self.last_aux_coarse = torch.zeros(())
         self.last_aux_fine = torch.zeros(())
+        self.last_entropy = torch.zeros(())
         self.last_domain_load = torch.zeros(n_domains)
         self.last_specialist_load = torch.zeros(n_domains, n_specialists)
 
@@ -195,6 +196,8 @@ class HierarchicalKroneckerMoEMLP(nn.Module, _SwiGLU3Mixin):
         self.last_aux_coarse = load_balance_loss(cg.probs, cg.mask)
         self.last_domain_load = cg.mask.sum(dim=0)
         self.last_coarse_ids = cg.ids
+        self.last_entropy = -(
+            cg.probs * cg.probs.clamp_min(1e-12).log()).sum(-1).mean()
 
         fine_logits = torch.einsum("nd,dbc->nbc", xz.float(), self.fine)
         fine_probs = F.softmax(fine_logits, dim=-1)   # per (token, domain)
@@ -261,4 +264,9 @@ class HierarchicalKroneckerMoEMLP(nn.Module, _SwiGLU3Mixin):
             "empty_domains": int((self.last_domain_load == 0).sum()),
             "specialist_entropy_mean": float(ent[occupied].mean())
             if occupied.any() else 0.0,
+            # --- standard contract shared with the 2-factor / V1 layers, so the
+            # generic logging in train_toy.py / bench.py works for every backend
+            "routing_entropy": float(self.last_entropy),
+            "routing_entropy_max": float(torch.log(torch.tensor(float(self.n_domains)))),
+            "dead_experts": int((load == 0).sum()),
         }

@@ -90,3 +90,26 @@ def test_mini_lm_accepts_extension_backends():
         assert torch.isfinite(losses["total"])
         losses["total"].backward()
         assert model.embed.weight.grad is not None
+
+
+def test_all_backends_expose_standard_telemetry_contract():
+    """train_toy.py / bench.py log a shared key set for every backend
+    (aux_loss, routing_entropy(_max), dead_experts); a KeyError here is
+    exactly the CI bug that motivated this test."""
+    from kronecker.layer import KroneckerMoEMLP
+    from kronecker.layer3 import HierarchicalKroneckerMoEMLP, Kronecker3MoEMLP
+
+    layers = [
+        KroneckerMoEMLP(d_model=64, d_ff=128, n_experts=4, rank=2,
+                        r_shared=1, top_k=2),
+        Kronecker3MoEMLP(**V1),
+        HierarchicalKroneckerMoEMLP(**V2),
+    ]
+    x = torch.randn(16, 64) * 3
+    for layer in layers:
+        layer(x)
+        t = layer.telemetry()
+        for key in ("aux_loss", "routing_entropy", "routing_entropy_max",
+                    "dead_experts"):
+            assert key in t, f"{type(layer).__name__}.telemetry() missing '{key}'"
+        assert t["routing_entropy"] <= t["routing_entropy_max"] + 1e-6
