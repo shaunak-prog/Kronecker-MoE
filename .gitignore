@@ -12,6 +12,7 @@ venv/
 data/
 checkpoints/
 results/figures/
+scripts/
 *.pt
 *.pth
 *.npy

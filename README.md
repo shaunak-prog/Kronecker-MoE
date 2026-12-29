@@ -4,6 +4,8 @@
 trained from scratch — plus two extension lineages — with every claim proven
 runnable on a plain CPU.**
 
+![Kronecker-MoE forward pass: zero materialization](assets/architecture_forward.png)
+
 > **TL;DR** — A dense 4096×4096 expert costs 16.7M parameters. Two 64×64
 > matrices store the *same shape* in 8,192 (2,048× cheaper), three 16×16
 > matrices in 768 (~22,000× cheaper). We build Switch/Mixtral-style MoE FFNs
