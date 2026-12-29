@@ -1,9 +1,12 @@
 """A deliberately tiny decoder-only Transformer used to prove the Kronecker
 MoE FFN can train end-to-end. Swap FFN backends with ``ffn=`` to benchmark:
 
-    "kronecker"  -> KroneckerMoEMLP (our architecture)
-    "dense-moe"  -> DenseMoEMLP     (Mixtral-style baseline)
-    "dense"      -> DenseSwiGLUMLP  (non-MoE reference)
+    "kronecker"       -> KroneckerMoEMLP            (CORE: 2-factor banks)
+    "kronecker3"      -> Kronecker3MoEMLP           (V1: flat 3-factor)
+    "kronecker-hier"  -> HierarchicalKroneckerMoEMLP (V2: A base, B domain,
+                                                      C conditioned specialist)
+    "dense-moe"       -> DenseMoEMLP     (Mixtral-style baseline)
+    "dense"           -> DenseSwiGLUMLP  (non-MoE reference)
 
 Attention is plain causal multi-head (SDPA); the contribution under test is
 entirely in the FFN.
@@ -58,6 +61,12 @@ def _make_ffn(kind: str, d_model: int, d_ff: int, ffn_kwargs: Optional[Dict]) ->
     if kind == "kronecker":
         from .layer import KroneckerMoEMLP
         return KroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker3":
+        from .layer3 import Kronecker3MoEMLP
+        return Kronecker3MoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-hier":
+        from .layer3 import HierarchicalKroneckerMoEMLP
+        return HierarchicalKroneckerMoEMLP(d_model, d_ff, **kw)
     if kind == "dense-moe":
         from .baselines import DenseMoEMLP
         return DenseMoEMLP(d_model, d_ff, **kw)
