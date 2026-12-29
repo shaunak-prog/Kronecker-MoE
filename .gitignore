@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# Data & training artifacts
+data/
+checkpoints/
+results/figures/
+*.pt
+*.pth
+*.npy
+*.npz
+*.log
+
+# macOS
+.DS_Store
+
+# Local brainstorm transcript (not for publication)
+*.pdf

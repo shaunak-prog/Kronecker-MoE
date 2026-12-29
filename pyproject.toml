@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kronecker-moe"
+version = "0.1.0"
+description = "Kronecker-factorized Mixture-of-Experts FFN banks trained from scratch: zero-materialization experts via y = sum_r A_r X B_r^T"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "Shaunak Saklikar" }]
+keywords = ["moe", "kronecker", "transformers", "parameter-efficiency", "llm"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.0",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "matplotlib>=3.5"]
+
+[tool.setuptools.packages.find]
+include = ["kronecker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

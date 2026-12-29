@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU-only PyTorch + deps
+        run: |
+          pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy pytest
+      - name: Verify the Kronecker identity end-to-end
+        run: python verify_math.py
+      - name: Unit tests
+        run: pytest -q
+      - name: Overfit-one-batch gate (smoke)
+        run: python train_toy.py --task both --smoke --steps 120 --fact-steps 120
