@@ -23,3 +23,7 @@ jobs:
         run: pytest -q
       - name: Overfit-one-batch gate (smoke)
         run: python train_toy.py --task both --smoke --steps 120 --fact-steps 120
+      - name: Extension lineages smoke (V1 flat 3-factor, V2 hierarchical)
+        run: |
+          python train_toy.py --ffn kronecker3 --task overfit --smoke --steps 120
+          python train_toy.py --ffn kronecker-hier --task overfit --smoke --steps 120

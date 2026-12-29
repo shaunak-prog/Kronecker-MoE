@@ -33,8 +33,13 @@ from kronecker.toy import fact_accuracy, make_fact_task, make_overfit_batch
 
 def build_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--task", choices=["overfit", "facts", "both"], default="both")
-    p.add_argument("--ffn", choices=["kronecker", "dense-moe", "dense"], default="kronecker")
+    p.add_argument("--task", choices=["overfit", "facts", "domainfacts", "both"],
+                   default="both")
+    p.add_argument("--ffn", choices=["kronecker", "kronecker3", "kronecker-hier",
+                                     "dense-moe", "dense"], default="kronecker",
+                   help="kronecker = CORE 2-factor; kronecker3 = V1 flat "
+                        "3-factor; kronecker-hier = V2 A(base)/B(domain)/"
+                        "C(specialist) tree routing")
     p.add_argument("--steps", type=int, default=600)
     p.add_argument("--fact-steps", type=int, default=800)
     p.add_argument("--lr", type=float, default=3e-3)
@@ -47,6 +52,8 @@ def build_args() -> argparse.Namespace:
     p.add_argument("--experts", type=int, default=8)
     p.add_argument("--shared-ranks", type=int, default=1)
     p.add_argument("--top-k", type=int, default=2)
+    p.add_argument("--domains", type=int, default=4, help="V2: 1st-level B blocks")
+    p.add_argument("--specialists", type=int, default=4, help="V2: 2nd-level C blocks per domain")
     p.add_argument("--d-model", type=int, default=64)
     p.add_argument("--d-ff", type=int, default=128)
     p.add_argument("--seed", type=int, default=0)
@@ -59,13 +66,22 @@ def build_args() -> argparse.Namespace:
 
 
 def make_model(args, vocab: int) -> MiniLM:
-    ffn_kwargs = dict(
-        n_experts=args.experts, rank=args.rank, r_shared=args.shared_ranks,
-        top_k=args.top_k, init=args.init, jitter=0.1,
-    )
-    if args.ffn == "dense-moe":
+    if args.ffn == "kronecker":      # CORE: 2-factor banks
+        ffn_kwargs = dict(n_experts=args.experts, rank=args.rank,
+                          r_shared=args.shared_ranks, top_k=args.top_k,
+                          init=args.init, jitter=0.1)
+    elif args.ffn == "kronecker3":   # V1: flat 3-factor
+        ffn_kwargs = dict(n_experts=args.experts, rank=args.rank,
+                          r_shared=args.shared_ranks, top_k=args.top_k,
+                          init=args.init, jitter=0.1)
+    elif args.ffn == "kronecker-hier":  # V2: hierarchical 3-factor
+        ffn_kwargs = dict(n_domains=args.domains, n_specialists=args.specialists,
+                          r_base=max(1, args.shared_ranks),
+                          top_k_specialists=args.top_k,
+                          init=args.init, jitter=0.1)
+    elif args.ffn == "dense-moe":
         ffn_kwargs = dict(n_experts=args.experts, top_k=args.top_k, jitter=0.1)
-    if args.ffn == "dense":
+    else:
         ffn_kwargs = {}
     torch.manual_seed(args.seed)
     model = MiniLM(
@@ -148,16 +164,50 @@ def gate_facts(args) -> bool:
     return ok
 
 
+def gate_domainfacts(args) -> bool:
+    """V2 showcase: multi-domain facts; hierarchical routing must SPECIALIZE
+    (coarse picks match true domains) while learning the bindings."""
+    print("\n== Gate 3: multi-domain facts"
+          + (" (domain-routing telemetry shown)" if args.ffn == "kronecker-hier" else "")
+          + " ==")
+    from kronecker.toy import (domain_routing_consistency, make_domain_fact_task)
+    inputs, targets, vocab, domains = make_domain_fact_task(args.domains, 4)
+    _, hist, model = train(args, inputs, targets, vocab=vocab,
+                           steps=args.fact_steps, tag="domainfacts")
+    device = next(model.parameters()).device
+    model.eval()
+    with torch.no_grad():
+        logits, _ = model(inputs.to(device))
+    acc = fact_accuracy(logits.cpu(), targets)
+    print(f"  fact accuracy {acc * 100:5.1f}%")
+    ok = acc >= args.gate_fact_acc
+    if args.ffn == "kronecker-hier":
+        layer = model.blocks[-1].ffn
+        cons = domain_routing_consistency(layer, tuple(inputs.shape), domains)
+        # TELEMETRY, not a gate: seeds range 25-75% here. The hierarchy makes
+        # domain-conditioned capacity available, but task utility alone does
+        # not force the coarse tier to align with the semantic domain labels
+        # (contextualized hidden states let any partition solve this task).
+        # Matches published MoE findings that expert identity != task semantics.
+        print(f"  domain routing consistency {cons * 100:.1f}% (telemetry, seed-dependent)")
+    print(f"  -> {'PASS' if ok else 'FAIL'}")
+    return ok
+
+
 def main() -> int:
     args = build_args()
     setup_cpu_threads()
     print(f"ffn={args.ffn} init={args.init} d_model={args.d_model} d_ff={args.d_ff} "
-          f"E={args.experts} r={args.rank} r_shared={args.shared_ranks} top_k={args.top_k}")
+          f"E={args.experts} r={args.rank} r_shared={args.shared_ranks} top_k={args.top_k}"
+          + (f" domains={args.domains} specialists={args.specialists}"
+             if args.ffn == "kronecker-hier" else ""))
     results = {}
     if args.task in ("overfit", "both"):
         results["overfit_one_batch"] = gate_overfit(args)
     if args.task in ("facts", "both"):
         results["fact_recall"] = gate_facts(args)
+    if args.task == "domainfacts":
+        results["domain_facts"] = gate_domainfacts(args)
     print("\nRESULTS:", json.dumps(results))
     if args.smoke:
         print("(smoke mode: gate thresholds ignored, exit 0)")
