@@ -1,0 +1,83 @@
+"""Core zero-materialization Kronecker ops.
+
+Convention used repo-wide (see ``kronecker.dims`` for shapes):
+
+    A in R^(m1 x n1), B in R^(m2 x n2)  ->  W = kron(A, B) in R^(m1*m2 x n1*n2)
+    d_out = m1 * m2,  d_in = n1 * n2
+
+For a vector ``x`` of length ``d_in``, reshaped ROW-MAJOR to ``X`` of shape
+``(n1, n2)::
+
+    y = W @ x   ==   reshape_row_major( A @ X @ B^T )      (length d_out)
+
+A sum of Kronecker products ``W = sum_r kron(A_r, B_r)`` is applied by
+computing each term with the identity above and summing. The full matrix
+``W`` is never materialized.
+"""
+
+from __future__ import annotations
+
+import torch
+
+
+def kronecker_apply(
+    A: torch.Tensor,
+    B: torch.Tensor,
+    x: torch.Tensor,
+    n2: int,
+) -> torch.Tensor:
+    """Apply ``sum_r kron(A_r, B_r)`` to each row of ``x``.
+
+    Args:
+        A: ``(r, m1, n1)`` rank bank (one expert's A slices).
+        B: ``(r, m2, n2)`` rank bank (one expert's B slices).
+        x: ``(N, d_in)`` with ``d_in = n1 * n2``.
+        n2: inner reshape width (``d_in // n1``).
+
+    Returns:
+        ``(N, d_out)`` with ``d_out = m1 * m2``. Never builds ``(m1*m2, n1*n2)``.
+    """
+    r, m1, n1 = A.shape
+    m2 = B.shape[1]
+    X = x.reshape(-1, n1, n2).unsqueeze(0)            # (1, N, n1, n2)
+    Y = torch.matmul(A.unsqueeze(1), X)               # (r, N, m1, n2)
+    Y = torch.matmul(Y, B.unsqueeze(1).transpose(-1, -2))  # (r, N, m1, m2)
+    return Y.sum(dim=0).reshape(-1, m1 * m2)
+
+
+def kronecker_apply_sliced(
+    A: torch.Tensor,
+    B: torch.Tensor,
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """Per-token sliced version (batched gather form).
+
+    Kept for tests and for routers that emit (a, b) index pairs directly
+    (Cartesian routing). Equivalent to ``kronecker_apply`` when every row of
+    ``A``/``B`` is the same slice.
+
+    Args:
+        A: ``(N, r, m1, n1)``
+        B: ``(N, r, m2, n2)``
+        x: ``(N, d_in)`` with ``d_in = n1 * n2``
+
+    Returns:
+        ``(N, m1 * m2)``
+
+    Note:
+        This duplicates the tiny blocks across ``N`` and is memory-wasteful;
+        prefer the sort-and-group path (``kronecker_apply`` per expert) in
+        production code. This function exists to prove equivalence.
+    """
+    n1, n2 = A.shape[3], B.shape[3]
+    X = x.reshape(x.shape[0], n1, n2)               # (N, n1, n2)
+    Y = torch.einsum("brij,bjk,brlk->bil", A, X, B)  # sum over r, j, k
+    return Y.reshape(Y.shape[0], -1)                   # (N, m1 * m2)
+
+
+def reference_kron_matrix(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
+    """Materialize ``sum_r kron(A_r, B_r)`` (reference / tests ONLY)."""
+    W = torch.kron(A[0], B[0])
+    for i in range(1, A.shape[0]):
+        W = W + torch.kron(A[i], B[i])
+    return W
