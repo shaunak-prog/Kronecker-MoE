@@ -22,6 +22,11 @@ Example (CPU overnight sweep, one backend at a time):
 
 Writes results/lm_<ffn>_<data>[_<tag>].json (loss curve + final metrics).
 The two-regime matched sweep lives in sweep_lm.py.
+
+Eval protocol (PROTOCOL=2): validation runs in model.eval() with router
+jitter off on a FIXED 128-window subset (deterministic, so curves from
+different backends/seeds are directly comparable). Curve entries also carry
+a routing-telemetry snapshot.
 """
 
 from __future__ import annotations
@@ -56,6 +61,15 @@ SYN_SENTENCES = [
 
 FFN_CHOICES = ["kronecker", "kronecker3", "kronecker-hier", "dense-moe", "dense"]
 
+# Bump when the eval protocol or result schema changes incompatibly; sweep_lm
+# refuses to resume old-protocol JSONs so runs are never mixed silently.
+PROTOCOL = 2
+VAL_EVAL_WINDOWS = 128
+VAL_SUBSET_SEED = 12345
+WEIGHT_DECAY = 0.01
+GRAD_CLIP = 1.0
+AUX_ALPHA = 0.01
+
 
 def synth_corpus(n_tokens: int, seed: int = 0) -> list[str]:
     g = torch.Generator().manual_seed(seed)
@@ -65,13 +79,43 @@ def synth_corpus(n_tokens: int, seed: int = 0) -> list[str]:
     return out
 
 
-def load_tinystories(path: str = "data/tinystories_head.txt") -> list[str]:
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+def _download_tinystories_head(path: str) -> None:
+    """Download the first TS_BYTES(+1) bytes atomically into ``path``."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".part"
+    req = urllib.request.Request(TS_URL, headers={"Range": f"bytes=0-{TS_BYTES}"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
+            # Cap the read: if a mirror ignores the Range header we must not
+            # pull the whole ~2 GB file into memory.
+            data = r.read(TS_BYTES + 1)
+            if len(data) < TS_BYTES:
+                raise IOError(f"short download: {len(data)} < {TS_BYTES} bytes")
+            f.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def load_tinystories(path: str = "data/tinystories_head.txt", retries: int = 3) -> list[str]:
+    # A truncated cache from an interrupted download would silently poison every
+    # later run, so require the full head and write atomically via a .part file.
+    if not (os.path.exists(path) and os.path.getsize(path) >= TS_BYTES):
         print(f"downloading first {TS_BYTES // (1024 * 1024)} MB of TinyStories...")
-        req = urllib.request.Request(TS_URL, headers={"Range": f"bytes=0-{TS_BYTES}"})
-        with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
-            f.write(r.read())
+        last_err: Exception | None = None
+        for attempt in range(max(1, retries)):
+            try:
+                _download_tinystories_head(path)
+                last_err = None
+                break
+            except Exception as e:  # transient Colab/HF network hiccups
+                last_err = e
+                if attempt + 1 < retries:
+                    time.sleep(2 * (attempt + 1))
+        if last_err is not None:
+            raise RuntimeError(f"failed to download TinyStories head: {last_err}")
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         words = f.read().lower().split()
     return words
@@ -159,12 +203,16 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> MiniLM:
     return MiniLM(
         vocab_size=vocab_size, d_model=args.d_model, n_layers=args.layers,
         n_heads=args.heads, d_ff=args.d_ff, ffn=args.ffn,
-        ffn_kwargs=ffn_kwargs_from_args(args), aux_alpha=0.01,
+        ffn_kwargs=ffn_kwargs_from_args(args), aux_alpha=AUX_ALPHA,
     )
 
 
 def main() -> None:
     args = build_parser().parse_args()
+    if args.steps < 1:
+        raise SystemExit("--steps must be >= 1")
+    if args.eval_every < 1:
+        raise SystemExit("--eval-every must be >= 1")
     setup_cpu_threads()
     device = pick_device()
     torch.manual_seed(args.seed)
@@ -186,55 +234,88 @@ def main() -> None:
     data = encode(words, vocab_map, stride=args.seq, seq=args.seq)
     n_val = max(16, data.shape[0] // 10)
     train_set, val_set = data[n_val:], data[:n_val]
+    # Fixed validation subset: same windows for every backend/seed, no RNG
+    # consumption during eval, low-noise smooth curves.
+    n_eval = min(VAL_EVAL_WINDOWS, val_set.shape[0])
+    eval_gen = torch.Generator().manual_seed(VAL_SUBSET_SEED)
+    eval_idx = torch.randperm(val_set.shape[0], generator=eval_gen)[:n_eval]
+    val_eval = val_set[eval_idx].to(device)
     print(f"{args.data}: {len(vocab_list)} vocab, {train_set.shape[0]} train / "
-          f"{val_set.shape[0]} val windows of {args.seq}")
+          f"{val_set.shape[0]} val windows of {args.seq} "
+          f"(eval on fixed {n_eval})")
 
     ffn_kwargs = ffn_kwargs_from_args(args)
     model = build_model(args, vocab_size=len(vocab_list)).to(device)
     total = model.num_params()
     ffn_params = sum(p.numel() for n, p in model.named_parameters()
                      if ".ffn." in n)
-    print(f"ffn={args.ffn}: total {total/1e6:.3f}M params (FFN {ffn_params/1e6:.3f}M)")
+    print(f"ffn={args.ffn}: total {total/1e6:.3f}M params "
+          f"(FFN {ffn_params/1e6:.3f}M) seed={args.seed} device={device}")
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=WEIGHT_DECAY)
     sch = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
+    # Own generator for batch sampling: for a given seed every backend sees the
+    # exact same batch sequence, independent of how much RNG its init consumed.
+    train_gen = torch.Generator().manual_seed(args.seed)
     curve, t0 = [], time.perf_counter()
     for step in range(args.steps):
-        idx = torch.randint(0, train_set.shape[0], (args.batch,))
+        model.train()
+        idx = torch.randint(0, train_set.shape[0], (args.batch,), generator=train_gen)
         window = train_set[idx].to(device)
         inputs, targets = window[:, :-1], window[:, 1:]
         _, losses = model(inputs, targets)
         opt.zero_grad(set_to_none=True)
         losses["total"].backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP)
         opt.step(); sch.step()
         if step % args.eval_every == 0 or step == args.steps - 1:
+            train_ce = float(losses["ce"].detach())
+            model.eval()
             with torch.no_grad():
-                vi = torch.randint(0, val_set.shape[0], (32,))
-                vw = val_set[vi].to(device)
-                _, vl = model(vw[:, :-1], vw[:, 1:])
+                _, vl = model(val_eval[:, :-1], val_eval[:, 1:])
                 val_ce = float(vl["ce"])
-            curve.append({"step": step, "train_ce": float(losses["ce"]),
-                          "val_ce": val_ce, "val_ppl": math.exp(val_ce)})
-            print(f"  step {step:5d}  train {float(losses['ce']):.4f}  "
-                  f"val {val_ce:.4f}  ppl {math.exp(val_ce):8.2f}")
+                if not (math.isfinite(train_ce) and math.isfinite(val_ce)):
+                    raise RuntimeError(
+                        f"non-finite loss at step {step}: "
+                        f"train_ce={train_ce} val_ce={val_ce}")
+                telemetry = {
+                    k: (int(v) if isinstance(v, int) else round(float(v), 6))
+                    for k, v in model.telemetry().items()
+                }
+            model.train()
+            curve.append({"step": step, "train_ce": train_ce,
+                          "val_ce": val_ce, "val_ppl": math.exp(val_ce),
+                          "telemetry": telemetry})
+            print(f"  step {step:5d}  train {train_ce:.4f}  "
+                  f"val {val_ce:.4f}  ppl {math.exp(val_ce):8.2f}", flush=True)
 
-    res = {"ffn": args.ffn, "data": args.data, "total_params": total,
-           "ffn_params": ffn_params, "steps": args.steps,
+    res = {"protocol": PROTOCOL, "ffn": args.ffn, "data": args.data,
+           "total_params": total, "ffn_params": ffn_params, "steps": args.steps,
            "secs": time.perf_counter() - t0, "curve": curve,
+           "final_val_ce": curve[-1]["val_ce"],
            "final_val_ppl": curve[-1]["val_ppl"],
            "seed": args.seed, "device": str(device),
            "config": {"d_model": args.d_model, "d_ff": args.d_ff,
                       "layers": args.layers, "heads": args.heads,
                       "batch": args.batch, "seq": args.seq, "lr": args.lr,
+                      "eval_every": args.eval_every,
+                      "weight_decay": WEIGHT_DECAY, "grad_clip": GRAD_CLIP,
+                      "aux_alpha": AUX_ALPHA, "vocab_cap": args.vocab,
                       "vocab_size": len(vocab_list),
+                      "n_train_windows": int(train_set.shape[0]),
+                      "n_val_windows": int(val_set.shape[0]),
+                      "val_eval_windows": n_eval,
+                      "val_subset_seed": VAL_SUBSET_SEED,
+                      "eval_jitter": False,
                       "ffn_kwargs": ffn_kwargs}}
     os.makedirs("results", exist_ok=True)
     suffix = f"_{args.tag}" if args.tag else ""
     path = f"results/lm_{args.ffn}_{args.data}{suffix}.json"
-    with open(path, "w") as f:
-        json.dump(res, f, indent=1)
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w") as f:
+        json.dump(res, f, indent=1, allow_nan=False)
+    os.replace(tmp_path, path)  # atomic: an interrupted run never leaves half JSON
     print(f"final val ppl {res['final_val_ppl']:.2f} -> {path}")
 
 

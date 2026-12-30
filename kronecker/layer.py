@@ -103,9 +103,12 @@ class KroneckerMoEMLP(nn.Module):
         xz = x.reshape(-1, self.d_model)
         N = xz.shape[0]
 
+        # Router jitter is a training-time load-balancing aid; eval must be
+        # deterministic (otherwise validation loss carries router noise).
         g: Gating = topk_gating(
             self.router(xz), self.top_k,
-            renorm=self.renorm_weights, jitter=self.jitter,
+            renorm=self.renorm_weights,
+            jitter=self.jitter if self.training else 0.0,
         )
         self.last_aux = load_balance_loss(g.probs, g.mask)
         self.last_entropy = routing_entropy(g.probs, g.mask)

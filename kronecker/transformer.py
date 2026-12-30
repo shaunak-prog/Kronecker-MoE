@@ -130,7 +130,8 @@ class MiniLM(nn.Module):
                 b.ffn.last_aux for b in self.blocks
                 if hasattr(b.ffn, "last_aux")
             ]
-            losses["aux"] = sum(aux_terms) / max(1, len(aux_terms)) if aux_terms else torch.zeros(())
+            losses["aux"] = (sum(aux_terms) / max(1, len(aux_terms))
+                             if aux_terms else torch.zeros((), device=logits.device))
             losses["total"] = losses["ce"] + self.aux_alpha * losses["aux"]
         return logits, losses
 

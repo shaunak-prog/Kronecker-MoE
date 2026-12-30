@@ -49,7 +49,8 @@ class DenseMoEMLP(nn.Module):
         shape = x.shape
         xz = x.reshape(-1, self.d_model)
         g = topk_gating(self.router(xz), self.top_k,
-                        renorm=self.renorm_weights, jitter=self.jitter)
+                        renorm=self.renorm_weights,
+                        jitter=self.jitter if self.training else 0.0)
         self.last_aux = load_balance_loss(g.probs, g.mask)
         self.last_entropy = routing_entropy(g.probs, g.mask)
         self.last_load = g.mask.sum(dim=0)

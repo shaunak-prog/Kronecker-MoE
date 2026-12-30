@@ -7,8 +7,11 @@ both here means a geometry or arg-plumbing change cannot silently break the
 matching without CI noticing.
 """
 
+import math
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -64,3 +67,99 @@ def test_train_lm_defaults_reproduce_original_config():
                                  train_lm.ffn_kwargs_from_args(args))
     assert stats["total_params"] == 632_256
     assert stats["ffn_params"] == 51_008
+
+
+def test_seed_parsing_and_defaults():
+    args = sweep_lm.build_parser().parse_args([])
+    assert sweep_lm._resolve_seeds(args) == [0, 1, 2, 3]
+    args = sweep_lm.build_parser().parse_args(["--seeds", "2, 0,2,1"])
+    assert sweep_lm._resolve_seeds(args) == [2, 0, 1]
+    args = sweep_lm.build_parser().parse_args(["--seed", "5"])
+    assert sweep_lm._resolve_seeds(args) == [5]
+    with pytest.raises(ValueError):
+        sweep_lm.parse_seeds("")
+    with pytest.raises(ValueError):
+        sweep_lm.parse_seeds("-1")
+    with pytest.raises(ValueError):
+        sweep_lm._resolve_seeds(
+            sweep_lm.build_parser().parse_args(["--seed", "0", "--seeds", "1"]))
+
+
+def test_run_out_path_encodes_seed_and_tag():
+    args = sweep_lm.build_parser().parse_args(
+        ["--data", "tinystories", "--tag", "smoke"])
+    assert sweep_lm.run_out_path(args, "equal_total", "kronecker", 2) == (
+        "results/lm_kronecker_tinystories_equal_total_s2_smoke.json")
+    args = sweep_lm.build_parser().parse_args(
+        ["--data", "tinystories"])
+    assert sweep_lm.run_out_path(args, "equal_active", "dense-moe", 0) == (
+        "results/lm_dense-moe_tinystories_equal_active_s0.json")
+
+
+def _fake_res(args, ffn, d_ff, kw, seed, protocol=train_lm.PROTOCOL):
+    return {
+        "protocol": protocol,
+        "ffn": ffn,
+        "data": args.data,
+        "steps": args.steps,
+        "seed": seed,
+        "config": {
+            "d_ff": d_ff,
+            "ffn_kwargs": kw,
+            "batch": args.batch,
+            "seq": args.seq,
+            "lr": args.lr,
+            "eval_every": args.eval_every,
+            "vocab_cap": args.vocab,
+            "d_model": sweep_lm.BASE_MODEL["d_model"],
+            "layers": sweep_lm.BASE_MODEL["n_layers"],
+            "heads": sweep_lm.BASE_MODEL["n_heads"],
+        },
+    }
+
+
+def test_resume_match_requires_protocol_and_full_config():
+    args = sweep_lm.build_parser().parse_args(
+        ["--data", "synthetic", "--steps", "10", "--seeds", "1"])
+    ffn, d_ff, kw = sweep_lm.REGIMES["equal_total"]["runs"][0]
+    res = _fake_res(args, ffn, d_ff, kw, 1)
+    assert sweep_lm._matches(res, args, ffn, d_ff, kw, 1)
+    # old eval protocol must never be silently resumed
+    assert not sweep_lm._matches(
+        _fake_res(args, ffn, d_ff, kw, 1, protocol=1), args, ffn, d_ff, kw, 1)
+    assert not sweep_lm._matches(res, args, ffn, d_ff, kw, 2)
+    for key, bad in [("lr", 0.5), ("eval_every", 7), ("vocab_cap", 10),
+                     ("batch", 3), ("seq", 32)]:
+        bad_res = _fake_res(args, ffn, d_ff, kw, 1)
+        bad_res["config"][key] = bad
+        assert not sweep_lm._matches(bad_res, args, ffn, d_ff, kw, 1), key
+    bad_kw = dict(kw, rank=kw["rank"] + 1)
+    assert not sweep_lm._matches(res, args, ffn, d_ff, bad_kw, 1)
+
+
+def _rec(seed, ppl, ce, sps=1.0):
+    return {
+        "ffn": "kronecker", "seed": seed, "protocol": train_lm.PROTOCOL,
+        "d_ff": 352, "ffn_kwargs": {}, "total_params": 10,
+        "ffn_params": 5, "active_macs_per_token_layer": 7,
+        "steps": 10, "device": "cpu", "secs": 10.0, "steps_per_s": sps,
+        "final_val_ce": ce, "final_val_ppl": ppl, "result_path": "x",
+    }
+
+
+def test_seed_aggregation_and_paired_delta():
+    cell = sweep_lm._aggregate_cell(
+        {0: _rec(0, 10.0, 2.0), 1: _rec(1, 20.0, 3.0)},
+        {0: 12.0, 1: 25.0},
+    )
+    assert cell["seeds"] == [0, 1]
+    assert cell["n_seeds"] == 2
+    assert cell["final_val_ppl"]["mean"] == pytest.approx(15.0)
+    assert cell["final_val_ppl"]["std"] == pytest.approx(math.sqrt(50.0))
+    assert cell["final_val_ppl"]["min"] == 10.0
+    assert cell["final_val_ppl"]["max"] == 20.0
+    assert cell["delta_ppl_vs_anchor"]["mean"] == pytest.approx(-3.5)
+    assert cell["delta_ppl_vs_anchor"]["n"] == 2
+    single = sweep_lm._aggregate_cell({0: _rec(0, 10.0, 2.0)}, None)
+    assert single["final_val_ppl"]["std"] is None
+    assert single["delta_ppl_vs_anchor"] is None

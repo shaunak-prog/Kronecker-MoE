@@ -113,7 +113,8 @@ class Kronecker3MoEMLP(nn.Module, _SwiGLU3Mixin):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         xz = x.reshape(-1, self.d_model)
-        g = topk_gating(self.router(xz), self.top_k, jitter=self.jitter)
+        g = topk_gating(self.router(xz), self.top_k,
+                        jitter=self.jitter if self.training else 0.0)
         self.last_aux = load_balance_loss(g.probs, g.mask)
         self.last_entropy = -(
             g.probs * g.probs.clamp_min(1e-12).log()).sum(-1).mean()
@@ -190,9 +191,13 @@ class HierarchicalKroneckerMoEMLP(nn.Module, _SwiGLU3Mixin):
         xz = x.reshape(-1, self.d_model)
         N = xz.shape[0]
         y = torch.zeros(N, self.d_model, dtype=xz.dtype, device=xz.device)
-        self.last_specialist_load = torch.zeros_like(self.last_specialist_load)
+        # Allocate telemetry on the activation's device: a plain CPU tensor
+        # would break the in-place `+=` below the moment the layer runs on CUDA.
+        self.last_specialist_load = torch.zeros(
+            self.n_domains, self.n_specialists, device=xz.device)
 
-        cg = topk_gating(self.coarse(xz), self.top_k_domains, jitter=self.jitter)
+        cg = topk_gating(self.coarse(xz), self.top_k_domains,
+                         jitter=self.jitter if self.training else 0.0)
         self.last_aux_coarse = load_balance_loss(cg.probs, cg.mask)
         self.last_domain_load = cg.mask.sum(dim=0)
         self.last_coarse_ids = cg.ids
@@ -235,7 +240,7 @@ class HierarchicalKroneckerMoEMLP(nn.Module, _SwiGLU3Mixin):
                                device=xz.device, dtype=torch.float32) / float(N)
             self.last_aux_fine = (torch.stack(aux_fine_terms) * wts).sum()
         else:
-            self.last_aux_fine = torch.zeros(())
+            self.last_aux_fine = torch.zeros((), device=xz.device)
         # alias so MiniLM's generic aux collection works for this layer too
         # (sum of both levels' Switch losses, each normalized to ~1 when balanced)
         self.last_aux = self.last_aux_coarse + self.last_aux_fine

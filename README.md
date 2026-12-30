@@ -82,8 +82,8 @@ Standard transformer recipes fail on Kronecker layers. All fixes are default-on:
 
 | gate (`train_toy.py`) | config | result |
 |---|---|---|
-| Overfit ONE batch (32×23 random tokens) | 2-layer MiniLM, d=64, E=8, r=2, top-2 | CE **0.0022** |
-| Memorize 48 key→value facts | same | **95.1%**, 0 dead experts |
+| Overfit ONE batch (32×23 random tokens) | 2-layer MiniLM, d=64, E=8, r=2, top-2 | CE **0.0021** |
+| Memorize 48 key→value facts | same | **94.4%**, 0 dead experts |
 
 Design-level compression (`bench.py`, FFN experts only):
 
@@ -230,8 +230,8 @@ kronecker/
   transformer.py  MiniLM (all five backends)
   peer.py         product-key memory + compositional hashing
   toy.py          gates incl. domain-ambiguous facts
-verify_math.py · train_toy.py · bench.py · train_peer.py · train_lm.py
-tests/            72 checks        experiments/  ablation runner
+verify_math.py · train_toy.py · bench.py · train_peer.py · train_lm.py · sweep_lm.py
+tests/            91 checks        experiments/  ablation runner
 colab/            GPU notebook     ROADMAP.md    phases 4-8 in build detail
 ARCHITECTURE.md   conventions & recipes (§9-10: the 3-factor extensions)
 ```

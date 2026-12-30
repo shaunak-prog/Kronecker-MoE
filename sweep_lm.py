@@ -4,7 +4,9 @@
 The question (ROADMAP Phase 4): at a matched budget, does the Kronecker
 factorization buy validation loss for the same memory and/or the same
 compute?  We hold the transformer trunk, data, optimizer, lr, batch, seq,
-seed, eval cadence and step count fixed and vary only the FFN backend.
+eval cadence and step count fixed and vary only the FFN backend. By default
+every configuration is trained at seeds {0, 1, 2, 3}; all backends share the
+same batch stream and validation subset for a given seed.
 
 Two separate regimes (reported separately, never mixed):
 
@@ -38,32 +40,43 @@ vocabulary is tiny, so its actual total params are smaller -- the matched
 FFN geometry and active-MAC column are unchanged).
 
 Each run is a separate `train_lm.py` subprocess that writes
-`results/lm_<ffn>_<data>_<regime>.json` immediately on completion, so a Colab
-disconnect keeps finished runs (`--resume` skips matching finished files).
-A rolled-up `results/sweep_<data>.json` is rewritten after every run.
+`results/lm_<ffn>_<data>_<regime>_s<seed>[_<tag>].json` immediately on
+completion, so a Colab disconnect keeps finished runs (`--resume` skips
+matching finished files and refuses stale protocol/config JSONs). A
+rolled-up `results/sweep_<data>[_<tag>].json` (mean/std/min/max per cell,
+per-seed records, paired delta vs the regime anchor) is rebuilt from all
+valid on-disk run files after every run. A failed run does not abort the
+sweep: it is recorded under "failures", the remaining runs continue, and the
+process exits non-zero at the end (rerun with --resume to retry failures).
 
 Examples:
     python sweep_lm.py --dry
-    python sweep_lm.py --data tinystories --steps 5000            # ~10 runs
+    python sweep_lm.py --data tinystories --steps 5000            # 40 runs
     python sweep_lm.py --data tinystories --steps 5000 --resume   # continue
-    python sweep_lm.py --data synthetic --steps 200 --tag smoke \\
+    python sweep_lm.py --data tinystories --steps 5000 --seeds 0,1
+    python sweep_lm.py --data synthetic --steps 200 --seeds 0,1 --tag smoke \\
         --only kronecker3 --only kronecker-hier                   # local smoke
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
+import math
 import os
+import re
 import shlex
 import subprocess
 import sys
 
 from kronecker.dims import kron_pair, kron_triple, swiglu_shapes
 from kronecker.transformer import MiniLM
+import train_lm
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BACKENDS = ["kronecker", "kronecker3", "kronecker-hier", "dense-moe", "dense"]
+DEFAULT_SEEDS = [0, 1, 2, 3]
 
 # Trunk geometry shared by every run (train_lm.py defaults).
 BASE_MODEL = dict(d_model=128, n_layers=2, n_heads=4, vocab_size=3000)
@@ -205,14 +218,36 @@ def backend_flags(ffn: str, kw: dict) -> list[str]:
     return flags
 
 
+def parse_seeds(spec: str) -> list[int]:
+    """Parse a comma-separated seed list (order preserved, duplicates dropped)."""
+    seeds: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            value = int(part)
+        except ValueError:
+            raise ValueError(f"invalid seed {part!r} in {spec!r}") from None
+        if value < 0:
+            raise ValueError(f"seeds must be >= 0, got {value}")
+        seeds.append(value)
+    if not seeds:
+        raise ValueError("--seeds must list at least one non-negative integer")
+    return list(dict.fromkeys(seeds))
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        description="Phase 4 matched sweep: 5 backends x 2 regimes")
+        description="Phase 4 matched sweep: 5 backends x 2 regimes x seeds")
     ap.add_argument("--data", choices=["synthetic", "tinystories"],
                     default="tinystories")
     ap.add_argument("--steps", type=int, default=5000,
                     help="training steps per run (Phase 4 gate: >= 5000)")
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seeds", type=str, default=None,
+                    help="comma-separated seeds to run (default: 0,1,2,3)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="shorthand for --seeds <S> (single-seed run)")
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--seq", type=int, default=64)
@@ -227,10 +262,22 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--tag", type=str, default="",
                     help="extra suffix for filenames (e.g. smoke)")
     ap.add_argument("--resume", action="store_true",
-                    help="skip runs whose result JSON already matches config")
+                    help="skip runs whose result JSON matches config")
     ap.add_argument("--dry", action="store_true",
                     help="print the matched config table and exit (no training)")
     return ap
+
+
+def _resolve_seeds(args: argparse.Namespace) -> list[int]:
+    if args.seeds is not None and args.seed is not None:
+        raise ValueError("use either --seeds or --seed, not both")
+    if args.seeds is not None:
+        return parse_seeds(args.seeds)
+    if args.seed is not None:
+        if args.seed < 0:
+            raise ValueError(f"seeds must be >= 0, got {args.seed}")
+        return [args.seed]
+    return list(DEFAULT_SEEDS)
 
 
 def _selected_regimes(args: argparse.Namespace) -> list[str]:
@@ -247,10 +294,16 @@ def _selected_runs(args: argparse.Namespace, regime: str):
     return runs
 
 
-def run_out_path(args: argparse.Namespace, regime: str, ffn: str) -> str:
+def run_tag(regime: str, seed: int, tag: str = "") -> str:
+    base = f"{regime}_s{seed}"
+    return f"{base}_{tag}" if tag else base
+
+
+def run_out_path(args: argparse.Namespace, regime: str, ffn: str,
+                 seed: int) -> str:
     """Per-run result path (relative to ROOT), matching train_lm.py's --tag."""
-    base_tag = f"{regime}_{args.tag}" if args.tag else regime
-    return f"results/lm_{ffn}_{args.data}_{base_tag}.json"
+    tag = run_tag(regime, seed, args.tag)
+    return f"results/lm_{ffn}_{args.data}_{tag}.json"
 
 
 def summary_out_path(args: argparse.Namespace) -> str:
@@ -297,6 +350,7 @@ def dry_report(args: argparse.Namespace) -> None:
         print(f"   match metric ({target_key}) target = {target:,}\n")
 
 
+# ------------------------------------------------------- discovery / matching
 def _load_existing(path: str) -> dict | None:
     if not os.path.exists(path):
         return None
@@ -308,21 +362,37 @@ def _load_existing(path: str) -> dict | None:
 
 
 def _matches(res: dict, args: argparse.Namespace, ffn: str, d_ff: int,
-             kw: dict) -> bool:
+             kw: dict, seed: int) -> bool:
+    """True iff a saved result was produced by the exact config we want now."""
     cfg = res.get("config") or {}
-    return (res.get("ffn") == ffn
-            and res.get("data") == args.data
-            and res.get("steps") == args.steps
-            and res.get("seed") == args.seed
-            and cfg.get("d_ff") == d_ff
-            and cfg.get("ffn_kwargs") == kw)
+    return (
+        res.get("protocol") == train_lm.PROTOCOL
+        and res.get("ffn") == ffn
+        and res.get("data") == args.data
+        and res.get("steps") == args.steps
+        and res.get("seed") == seed
+        and cfg.get("d_ff") == d_ff
+        and cfg.get("ffn_kwargs") == kw
+        and cfg.get("batch") == args.batch
+        and cfg.get("seq") == args.seq
+        and cfg.get("lr") == args.lr
+        and cfg.get("eval_every") == args.eval_every
+        and cfg.get("vocab_cap") == args.vocab
+        and cfg.get("d_model") == BASE_MODEL["d_model"]
+        and cfg.get("layers") == BASE_MODEL["n_layers"]
+        and cfg.get("heads") == BASE_MODEL["n_heads"]
+    )
 
 
-def _summary_record(res: dict, ffn: str, d_ff: int, kw: dict, path: str) -> dict:
+def _summary_record(res: dict, ffn: str, d_ff: int, kw: dict, path: str,
+                    seed: int) -> dict:
     curve = res.get("curve") or [{}]
     secs = res.get("secs")
+    last = curve[-1]
     return {
         "ffn": ffn,
+        "seed": seed,
+        "protocol": res.get("protocol"),
         "d_ff": d_ff,
         "ffn_kwargs": kw,
         "total_params": res.get("total_params"),
@@ -330,52 +400,172 @@ def _summary_record(res: dict, ffn: str, d_ff: int, kw: dict, path: str) -> dict
         "active_macs_per_token_layer":
             active_macs_per_token(ffn, BASE_MODEL["d_model"], d_ff, kw),
         "steps": res.get("steps"),
-        "seed": res.get("seed"),
         "device": res.get("device"),
         "secs": secs,
         "steps_per_s": (res.get("steps") / secs) if secs else None,
-        "final_val_ce": curve[-1].get("val_ce"),
-        "final_val_ppl": res.get("final_val_ppl"),
+        "final_val_ce": res.get("final_val_ce", last.get("val_ce")),
+        "final_val_ppl": res.get("final_val_ppl", last.get("val_ppl")),
         "result_path": path,
     }
 
 
-def _write_summary(summary_path: str, args: argparse.Namespace,
-                   records: dict[str, list[dict]]) -> None:
-    devices = sorted({r["device"] for runs in records.values()
-                      for r in runs if r.get("device")})
+def _discover_records(args: argparse.Namespace) -> dict:
+    """Scan result files on disk for every valid (regime, backend, seed).
+
+    The summary is rebuilt from disk, so runs completed in earlier sessions
+    (or with a different --seeds / --only selection) are never lost.
+    """
+    out: dict[str, dict[str, dict[int, dict]]] = {
+        regime: {ffn: {} for ffn in BACKENDS} for regime in REGIMES
+    }
+    for regime, spec in REGIMES.items():
+        for ffn, d_ff, kw in spec["runs"]:
+            prefix = f"lm_{ffn}_{args.data}_{regime}_s"
+            if args.tag:
+                pattern = os.path.join(
+                    ROOT, "results",
+                    f"{prefix}*_{glob.escape(args.tag)}.json")
+                rx = re.compile(
+                    rf"^{re.escape(prefix)}(\d+)_{re.escape(args.tag)}\.json$")
+            else:
+                pattern = os.path.join(ROOT, "results", f"{prefix}*.json")
+                rx = re.compile(rf"^{re.escape(prefix)}(\d+)\.json$")
+            for abs_path in sorted(glob.glob(pattern)):
+                m = rx.match(os.path.basename(abs_path))
+                if not m:
+                    continue
+                seed = int(m.group(1))
+                res = _load_existing(abs_path)
+                if res is None or not _matches(res, args, ffn, d_ff, kw, seed):
+                    continue
+                rel = os.path.relpath(abs_path, ROOT)
+                out[regime][ffn][seed] = _summary_record(
+                    res, ffn, d_ff, kw, rel, seed)
+    return out
+
+
+# -------------------------------------------------------------- aggregation
+def _mean_std(vals: list) -> dict:
+    xs = [float(v) for v in vals if v is not None and math.isfinite(float(v))]
+    n = len(xs)
+    if n == 0:
+        return {"mean": None, "std": None, "min": None, "max": None, "n": 0}
+    mean = sum(xs) / n
+    std = (math.sqrt(sum((x - mean) ** 2 for x in xs) / (n - 1))
+           if n > 1 else None)
+    return {"mean": mean, "std": std, "min": min(xs), "max": max(xs), "n": n}
+
+
+def _aggregate_cell(seed_records: dict[int, dict],
+                    anchor_ppl_by_seed: dict[int, float] | None) -> dict:
+    seeds = sorted(seed_records)
+    recs = [seed_records[s] for s in seeds]
+    deltas = []
+    if anchor_ppl_by_seed:
+        for s in seeds:
+            ppl = seed_records[s].get("final_val_ppl")
+            anchor_ppl = anchor_ppl_by_seed.get(s)
+            if ppl is not None and anchor_ppl is not None:
+                deltas.append(ppl - anchor_ppl)
+    first = recs[0]
+    return {
+        "d_ff": first["d_ff"],
+        "ffn_kwargs": first["ffn_kwargs"],
+        "total_params": first["total_params"],
+        "ffn_params": first["ffn_params"],
+        "active_macs_per_token_layer":
+            first["active_macs_per_token_layer"],
+        "seeds": seeds,
+        "n_seeds": len(seeds),
+        "devices": sorted({r["device"] for r in recs if r.get("device")}),
+        "final_val_ce": _mean_std([r.get("final_val_ce") for r in recs]),
+        "final_val_ppl": _mean_std([r.get("final_val_ppl") for r in recs]),
+        "steps_per_s": _mean_std([r.get("steps_per_s") for r in recs]),
+        "delta_ppl_vs_anchor": (_mean_std(deltas) if deltas else None),
+        "per_seed": {str(s): seed_records[s] for s in seeds},
+    }
+
+
+def build_summary(args: argparse.Namespace, seeds: list[int],
+                  records: dict, failures: list[dict] | None = None) -> dict:
+    regimes_summary = {}
+    devices: set[str] = set()
+    for regime, spec in REGIMES.items():
+        anchor_ffn = spec["anchor"][0]
+        anchor_recs = records.get(regime, {}).get(anchor_ffn, {})
+        anchor_ppl = {
+            s: r["final_val_ppl"] for s, r in anchor_recs.items()
+            if r.get("final_val_ppl") is not None
+        }
+        cells = {}
+        for ffn, d_ff, kw in spec["runs"]:
+            seed_recs = records.get(regime, {}).get(ffn, {})
+            if not seed_recs:
+                continue
+            for r in seed_recs.values():
+                if r.get("device"):
+                    devices.add(r["device"])
+            cells[ffn] = _aggregate_cell(seed_recs, anchor_ppl)
+        regimes_summary[regime] = {
+            "goal": spec["goal"],
+            "match": spec["match"],
+            "anchor": anchor_ffn,
+            "cells": cells,
+        }
     summary = {
+        "protocol": train_lm.PROTOCOL,
         "data": args.data,
         "steps": args.steps,
-        "seed": args.seed,
+        "seeds": list(seeds),
         "batch": args.batch,
         "seq": args.seq,
         "lr": args.lr,
+        "eval_every": args.eval_every,
         "vocab": args.vocab,
-        "devices": devices,
-        "regimes": records,
+        "devices": sorted(devices),
+        "regimes": regimes_summary,
     }
+    if failures:
+        summary["failures"] = failures
+    return summary
+
+
+def _write_summary(summary_path: str, summary: dict) -> None:
     os.makedirs(os.path.dirname(summary_path), exist_ok=True)
     tmp = summary_path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(summary, f, indent=1)
+        json.dump(summary, f, indent=1, allow_nan=False)
     os.replace(tmp, summary_path)
 
 
-def _print_summary(records: dict[str, list[dict]]) -> None:
+def _print_summary(summary: dict) -> None:
     print("\n== sweep results ==")
-    print(f"{'regime':13s} {'backend':16s} {'total':>9s} {'ffn':>8s} "
-          f"{'activeMAC':>10s} {'val_ppl':>9s} {'steps/s':>8s} {'device':>6s}")
-    for regime, runs in records.items():
-        for r in runs:
-            ppl = r["final_val_ppl"]
-            ppl_s = f"{ppl:9.2f}" if ppl is not None else f"{'n/a':>9s}"
-            sps = r["steps_per_s"]
+    print(f"data={summary['data']} steps={summary['steps']} "
+          f"seeds_requested={summary['seeds']} "
+          f"protocol={summary['protocol']} devices={summary['devices']}")
+    print(f"{'regime':13s} {'backend':16s} {'total':>9s} {'activeMAC':>10s} "
+          f"{'val_ppl':>9s} {'±std':>6s} {'dppl':>8s} {'n':>2s} "
+          f"{'steps/s':>8s}  per-seed ppl")
+    for regime, rinfo in summary["regimes"].items():
+        for ffn, cell in rinfo["cells"].items():
+            ppl = cell["final_val_ppl"]
+            ppl_s = (f"{ppl['mean']:9.2f}" if ppl["mean"] is not None
+                     else f"{'n/a':>9s}")
+            std_s = (f"{ppl['std']:6.2f}" if ppl["std"] is not None
+                     else f"{'n/a':>6s}")
+            delta = cell.get("delta_ppl_vs_anchor")
+            d_s = (f"{delta['mean']:+8.2f}"
+                   if delta and delta["mean"] is not None else f"{'n/a':>8s}")
+            sps = cell["steps_per_s"]["mean"]
             sps_s = f"{sps:8.2f}" if sps else f"{'n/a':>8s}"
-            print(f"{regime:13s} {r['ffn']:16s} {r['total_params']:9,d} "
-                  f"{r['ffn_params']:8,d} "
-                  f"{r['active_macs_per_token_layer']:10,d} {ppl_s} {sps_s} "
-                  f"{str(r.get('device', '?')):>6s}")
+            per_seed = " ".join(
+                f"s{s}=" + (f"{cell['per_seed'][str(s)]['final_val_ppl']:.2f}"
+                            if cell["per_seed"][str(s)].get("final_val_ppl")
+                            is not None else "n/a")
+                for s in cell["seeds"])
+            print(f"{regime:13s} {ffn:16s} {cell['total_params']:9,d} "
+                  f"{cell['active_macs_per_token_layer']:10,d} {ppl_s} "
+                  f"{std_s} {d_s} {cell['n_seeds']:2d} {sps_s}  {per_seed}")
 
 
 def main() -> None:
@@ -383,40 +573,74 @@ def main() -> None:
     if args.dry:
         dry_report(args)
         return
+    try:
+        seeds = _resolve_seeds(args)
+    except ValueError as e:
+        raise SystemExit(str(e))
 
-    records: dict[str, list[dict]] = {}
     summary_rel = summary_out_path(args)
+    summary_abs = os.path.join(ROOT, summary_rel)
+    failures: list[dict] = []
+    records = _discover_records(args)
+    _write_summary(summary_abs, build_summary(args, seeds, records, failures))
+
     for regime in _selected_regimes(args):
-        records[regime] = []
-        for ffn, d_ff, kw in _selected_runs(args, regime):
-            run_path = run_out_path(args, regime, ffn)
-            abs_run = os.path.join(ROOT, run_path)
-            res = _load_existing(abs_run) if args.resume else None
-            if res is not None and _matches(res, args, ffn, d_ff, kw):
-                print(f"[resume] {run_path} matches config, skipping")
-            else:
-                tag = f"{regime}_{args.tag}" if args.tag else regime
+        for seed in seeds:
+            for ffn, d_ff, kw in _selected_runs(args, regime):
+                run_path = run_out_path(args, regime, ffn, seed)
+                abs_run = os.path.join(ROOT, run_path)
+                res = _load_existing(abs_run) if args.resume else None
+                if res is not None and _matches(res, args, ffn, d_ff, kw, seed):
+                    print(f"[resume] {run_path} matches config, skipping")
+                    continue
+                if args.resume and os.path.exists(abs_run):
+                    print(f"[resume] {run_path} stale/mismatched -> rerunning")
+                tag = run_tag(regime, seed, args.tag)
                 cmd = [
-                    sys.executable, os.path.join(ROOT, "train_lm.py"),
+                    sys.executable, "-u", os.path.join(ROOT, "train_lm.py"),
                     "--ffn", ffn, "--data", args.data,
-                    "--steps", str(args.steps), "--seed", str(args.seed),
+                    "--steps", str(args.steps), "--seed", str(seed),
                     "--eval-every", str(args.eval_every),
                     "--batch", str(args.batch), "--seq", str(args.seq),
                     "--lr", str(args.lr), "--vocab", str(args.vocab),
                     "--d-ff", str(d_ff), "--tag", tag,
                 ] + backend_flags(ffn, kw)
-                print(f"\n>>> [{regime}] {ffn} (d_ff={d_ff})", flush=True)
+                print(f"\n>>> [{regime}] {ffn} seed={seed} (d_ff={d_ff})",
+                      flush=True)
                 print("$ " + shlex.join(cmd), flush=True)
-                subprocess.run(cmd, cwd=ROOT, check=True)
+                try:
+                    subprocess.run(cmd, cwd=ROOT, check=True)
+                except subprocess.CalledProcessError as e:
+                    err = f"exit {e.returncode}"
+                    print(f"!! FAILED [{regime}] {ffn} seed={seed}: {err}",
+                          flush=True)
+                    failures.append({"regime": regime, "ffn": ffn,
+                                     "seed": seed, "error": err})
+                    records = _discover_records(args)
+                    _write_summary(summary_abs,
+                                   build_summary(args, seeds, records,
+                                                 failures))
+                    continue
                 res = _load_existing(abs_run)
-                if res is None:
-                    raise RuntimeError(f"train_lm.py did not write {run_path}")
-            records[regime].append(
-                _summary_record(res, ffn, d_ff, kw, run_path))
-            _write_summary(os.path.join(ROOT, summary_rel), args, records)
+                if res is None or not _matches(res, args, ffn, d_ff, kw, seed):
+                    err = f"missing or invalid result JSON: {run_path}"
+                    print(f"!! FAILED [{regime}] {ffn} seed={seed}: {err}",
+                          flush=True)
+                    failures.append({"regime": regime, "ffn": ffn,
+                                     "seed": seed, "error": err})
+                records = _discover_records(args)
+                _write_summary(summary_abs,
+                               build_summary(args, seeds, records, failures))
 
-    _print_summary(records)
+    records = _discover_records(args)
+    summary = build_summary(args, seeds, records, failures)
+    _write_summary(summary_abs, summary)
+    _print_summary(summary)
     print(f"summary -> {summary_rel}")
+    if failures:
+        print(f"\n{len(failures)} run(s) failed; "
+              f"rerun with --resume to retry them.")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

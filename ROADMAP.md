@@ -69,10 +69,11 @@ Implemented in `kronecker/layer.py` + friends:
 ## Phase 3 — Trainability gates & honest benchmarks ✅
 
 `train_toy.py` (all PASS on CPU):
-1. **overfit-one-batch**: 2-layer MiniLM, CE → **0.0022** in 600 steps
+1. **overfit-one-batch**: 2-layer MiniLM, CE → **0.0021** in 600 steps
    (threshold 0.01); note baked into `toy.py`: naive random batches have a
    birthday-paradox CE floor ≈ 0.02 — unique sequence anchors fix the probe
-2. **factual recall**: 48 key→value facts → **95.1%**, 0 dead experts
+2. **factual recall**: 48 key→value facts → **94.4%**, 0 dead experts
+   (deterministic eval, router jitter off; previously 95.1% with eval noise)
 
 `bench.py --with-train`:
 - design accounting: 20–44× (toy) → **941×** (llama-like) FFN compression
@@ -114,7 +115,11 @@ dense, TinyStories word-level.
 
 Harness exists: `train_lm.py --ffn <backend> --data tinystories --steps N`
 (verified: 16 MB TinyStories head, ppl 3015→295 in 150 CPU steps; results →
-`results/lm_*.json`).
+`results/lm_*.json`). Matched two-regime, multi-seed driver:
+`sweep_lm.py --data tinystories --steps 5000` (5 backends × 2 regimes ×
+seeds {0,1,2,3}; protocol 2 = deterministic eval, jitter off, fixed 128-window
+validation subset, paired batch stream per seed; `--resume` skips valid
+results and rejects stale protocols/configs).
 
 Acceptance criteria:
 - ≥5k steps × 5 backends on a T4/L4 (Colab) or this Mac overnight at 10× smaller step count
