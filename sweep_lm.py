@@ -49,6 +49,14 @@ valid on-disk run files after every run. A failed run does not abort the
 sweep: it is recorded under "failures", the remaining runs continue, and the
 process exits non-zero at the end (rerun with --resume to retry failures).
 
+Colab Drive backup: with `--backup-dir auto` (default) and Drive really
+mounted at /content/drive, every completed run JSON and the summary are
+mirrored to /content/drive/MyDrive/kron_moe_results via atomic copies; with
+--resume on a fresh runtime, missing lm_*.json / sweep_*.json results are
+restored from there first. A plain local folder is never mistaken for a
+mounted Drive (pass --backup-dir <path> on non-Colab machines); use
+`--backup-dir none` to disable.
+
 Examples:
     python sweep_lm.py --dry
     python sweep_lm.py --data tinystories --steps 5000            # 40 runs
@@ -67,8 +75,10 @@ import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 
 from kronecker.dims import kron_pair, kron_triple, swiglu_shapes
 from kronecker.transformer import MiniLM
@@ -77,6 +87,8 @@ import train_lm
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BACKENDS = ["kronecker", "kronecker3", "kronecker-hier", "dense-moe", "dense"]
 DEFAULT_SEEDS = [0, 1, 2, 3]
+DRIVE_MOUNT_ROOT = "/content/drive/MyDrive"
+DEFAULT_BACKUP_SUBDIR = "kron_moe_results"
 
 # Trunk geometry shared by every run (train_lm.py defaults).
 BASE_MODEL = dict(d_model=128, n_layers=2, n_heads=4, vocab_size=3000)
@@ -262,7 +274,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--tag", type=str, default="",
                     help="extra suffix for filenames (e.g. smoke)")
     ap.add_argument("--resume", action="store_true",
-                    help="skip runs whose result JSON matches config")
+                    help="skip runs whose result JSON matches config; also "
+                         "restores missing result JSONs from --backup-dir")
+    ap.add_argument("--backup-dir", type=str, default="auto",
+                    help="mirror/restore result JSONs here; 'auto' uses "
+                         "/content/drive/MyDrive/kron_moe_results when Colab "
+                         "Drive is mounted, 'none' disables")
     ap.add_argument("--dry", action="store_true",
                     help="print the matched config table and exit (no training)")
     return ap
@@ -310,6 +327,154 @@ def summary_out_path(args: argparse.Namespace) -> str:
     name = f"sweep_{args.data}_{args.tag}.json" if args.tag \
         else f"sweep_{args.data}.json"
     return f"results/{name}"
+
+
+# ----------------------------------------------------------- Colab Drive backup
+def _path_is_under(path: str, root: str) -> bool:
+    path = os.path.abspath(path)
+    root = os.path.abspath(root)
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def _drive_is_mounted(mount_root: str = DRIVE_MOUNT_ROOT) -> bool:
+    """True when Colab Drive is really mounted at/over mount_root.
+
+    isdir() alone is not enough: an earlier `!mkdir -p ...` can leave a plain
+    local directory at /content/drive/MyDrive that silently pretends to be
+    persistent Drive storage. Colab mounts Drive as a FUSE filesystem on
+    /content/drive (the parent of MyDrive), so require a real mount point.
+    """
+    if not os.path.isdir(mount_root):
+        return False
+    if os.path.ismount(mount_root):
+        return True
+    parent = os.path.dirname(os.path.abspath(mount_root))
+    if os.path.ismount(parent):
+        return True
+    real = os.path.realpath(mount_root)
+    return real != os.path.abspath(mount_root) and (
+        os.path.ismount(real)
+        or os.path.ismount(os.path.dirname(real)))
+
+
+def resolve_backup_dir(spec: str, *,
+                       mount_root: str = DRIVE_MOUNT_ROOT,
+                       default_subdir: str = DEFAULT_BACKUP_SUBDIR
+                       ) -> str | None:
+    """Resolve --backup-dir to an absolute directory, or None if disabled.
+
+    'auto' mirrors to <mount_root>/<default_subdir> only when Drive is
+    really mounted; otherwise backup is disabled. An explicit path under the
+    Drive root is refused when Drive is not mounted, so a stray local folder
+    cannot masquerade as persistent Drive storage.
+    """
+    spec = str(spec or "").strip()
+    if spec.lower() in {"", "none", "off", "disabled"}:
+        return None
+    if spec.lower() == "auto":
+        if _drive_is_mounted(mount_root):
+            return os.path.join(mount_root, default_subdir)
+        return None
+    path = os.path.abspath(os.path.expanduser(spec))
+    drive_root = os.path.dirname(os.path.abspath(mount_root))
+    if _path_is_under(path, drive_root) and not _drive_is_mounted(mount_root):
+        raise ValueError(
+            f"--backup-dir {path} is under {drive_root}, but "
+            f"{mount_root} is not mounted. Mount Colab Drive first "
+            "(from google.colab import drive; "
+            "drive.mount('/content/drive')) or pass --backup-dir auto / "
+            "--backup-dir none.")
+    return path
+
+
+def _atomic_copy(src: str, dst: str) -> None:
+    """Copy src -> dst through a temp file in dst's directory + os.replace."""
+    if os.path.abspath(src) == os.path.abspath(dst):
+        return
+    dst_dir = os.path.dirname(os.path.abspath(dst))
+    os.makedirs(dst_dir, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=dst_dir)
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            try:
+                os.fsync(out.fileno())
+            except OSError:
+                pass  # some FUSE mounts do not support fsync
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def restore_missing_from_backup(backup_dir: str | None,
+                                results_dir: str | None = None
+                                ) -> list[str]:
+    """Restore missing lm_*.json / sweep_*.json files from backup_dir.
+
+    Local files always win (never overwritten). Returns restored filenames.
+    Backup errors are reported as warnings and never abort the sweep.
+    """
+    if not backup_dir or not os.path.isdir(backup_dir):
+        return []
+    if results_dir is None:
+        results_dir = os.path.join(ROOT, "results")
+    try:
+        names = sorted(os.listdir(backup_dir))
+        os.makedirs(results_dir, exist_ok=True)
+    except OSError as e:
+        print(f"[backup] WARNING: cannot read backup dir: {e}", flush=True)
+        return []
+    restored: list[str] = []
+    for name in names:
+        if not name.endswith(".json") or not (
+                name.startswith("lm_") or name.startswith("sweep_")):
+            continue
+        src = os.path.join(backup_dir, name)
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(results_dir, name)
+        if os.path.exists(dst):
+            continue
+        try:
+            _atomic_copy(src, dst)
+            restored.append(name)
+        except Exception as e:  # noqa: BLE001 - backup must never kill sweep
+            print(f"[backup] WARNING: failed to restore {name}: {e}",
+                  flush=True)
+    return restored
+
+
+def mirror_file(backup_dir: str | None, path: str) -> bool:
+    """Atomically mirror a result/summary JSON into backup_dir; never raises."""
+    if not backup_dir:
+        return False
+    name = os.path.basename(path)
+    dst = os.path.join(backup_dir, name)
+    try:
+        if os.path.abspath(path) == os.path.abspath(dst):
+            return True
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+        _atomic_copy(path, dst)
+        return True
+    except Exception as e:  # noqa: BLE001 - backup must never kill sweep
+        print(f"[backup] WARNING: failed to mirror {name}: {e}", flush=True)
+        return False
+
+
+def _write_and_mirror_summary(summary_abs: str, summary: dict,
+                              backup_dir: str | None) -> None:
+    _write_summary(summary_abs, summary)
+    if backup_dir and mirror_file(backup_dir, summary_abs):
+        print(f"[backup] mirrored {os.path.basename(summary_abs)}", flush=True)
 
 
 def dry_report(args: argparse.Namespace) -> None:
@@ -575,14 +740,37 @@ def main() -> None:
         return
     try:
         seeds = _resolve_seeds(args)
+        backup_dir = resolve_backup_dir(args.backup_dir)
     except ValueError as e:
         raise SystemExit(str(e))
+
+    backup_requested = (args.backup_dir or "").strip().lower() not in {
+        "", "none", "off", "disabled"}
+    if backup_dir is not None:
+        try:
+            os.makedirs(backup_dir, exist_ok=True)
+        except OSError as e:
+            print(f"[backup] WARNING: cannot create {backup_dir}: {e}; "
+                  f"backup disabled", flush=True)
+            backup_dir = None
+            backup_requested = False
+    if backup_dir:
+        print(f"[backup] -> {backup_dir}", flush=True)
+        if args.resume:
+            restored = restore_missing_from_backup(backup_dir)
+            if restored:
+                print(f"[backup] restored {len(restored)} missing file(s) "
+                      f"from {backup_dir}", flush=True)
+    elif backup_requested:
+        print(f"[backup] disabled (no mounted Colab Drive at "
+              f"{DRIVE_MOUNT_ROOT})", flush=True)
 
     summary_rel = summary_out_path(args)
     summary_abs = os.path.join(ROOT, summary_rel)
     failures: list[dict] = []
     records = _discover_records(args)
-    _write_summary(summary_abs, build_summary(args, seeds, records, failures))
+    _write_and_mirror_summary(
+        summary_abs, build_summary(args, seeds, records, failures), backup_dir)
 
     for regime in _selected_regimes(args):
         for seed in seeds:
@@ -617,9 +805,10 @@ def main() -> None:
                     failures.append({"regime": regime, "ffn": ffn,
                                      "seed": seed, "error": err})
                     records = _discover_records(args)
-                    _write_summary(summary_abs,
-                                   build_summary(args, seeds, records,
-                                                 failures))
+                    _write_and_mirror_summary(
+                        summary_abs,
+                        build_summary(args, seeds, records, failures),
+                        backup_dir)
                     continue
                 res = _load_existing(abs_run)
                 if res is None or not _matches(res, args, ffn, d_ff, kw, seed):
@@ -628,13 +817,17 @@ def main() -> None:
                           flush=True)
                     failures.append({"regime": regime, "ffn": ffn,
                                      "seed": seed, "error": err})
+                elif mirror_file(backup_dir, abs_run):
+                    print(f"[backup] mirrored {os.path.basename(run_path)}",
+                          flush=True)
                 records = _discover_records(args)
-                _write_summary(summary_abs,
-                               build_summary(args, seeds, records, failures))
+                _write_and_mirror_summary(
+                    summary_abs,
+                    build_summary(args, seeds, records, failures), backup_dir)
 
     records = _discover_records(args)
     summary = build_summary(args, seeds, records, failures)
-    _write_summary(summary_abs, summary)
+    _write_and_mirror_summary(summary_abs, summary, backup_dir)
     _print_summary(summary)
     print(f"summary -> {summary_rel}")
     if failures:

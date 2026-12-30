@@ -231,7 +231,7 @@ kronecker/
   peer.py         product-key memory + compositional hashing
   toy.py          gates incl. domain-ambiguous facts
 verify_math.py · train_toy.py · bench.py · train_peer.py · train_lm.py · sweep_lm.py
-tests/            91 checks        experiments/  ablation runner
+tests/            94 checks        experiments/  ablation runner
 colab/            GPU notebook     ROADMAP.md    phases 4-8 in build detail
 ARCHITECTURE.md   conventions & recipes (§9-10: the 3-factor extensions)
 ```

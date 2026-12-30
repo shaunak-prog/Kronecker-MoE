@@ -8,6 +8,7 @@ matching without CI noticing.
 """
 
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -163,3 +164,89 @@ def test_seed_aggregation_and_paired_delta():
     single = sweep_lm._aggregate_cell({0: _rec(0, 10.0, 2.0)}, None)
     assert single["final_val_ppl"]["std"] is None
     assert single["delta_ppl_vs_anchor"] is None
+
+
+def test_resolve_backup_dir_auto_explicit_and_disabled(tmp_path, monkeypatch):
+    mount = tmp_path / "drive" / "MyDrive"
+    mount.mkdir(parents=True)
+    # a plain local directory (e.g. from a stray !mkdir -p) is not a mount
+    assert not sweep_lm._drive_is_mounted(str(mount))
+    assert sweep_lm.resolve_backup_dir(
+        "auto", mount_root=str(mount)) is None
+    with pytest.raises(ValueError, match="not mounted"):
+        sweep_lm.resolve_backup_dir(
+            str(mount / "custom"), mount_root=str(mount))
+
+    monkeypatch.setattr(sweep_lm, "_drive_is_mounted", lambda root: True)
+    assert sweep_lm.resolve_backup_dir("auto", mount_root=str(mount)) == (
+        str(mount / sweep_lm.DEFAULT_BACKUP_SUBDIR))
+    for off in ("none", "NONE", "", " off ", "disabled"):
+        assert sweep_lm.resolve_backup_dir(off, mount_root=str(mount)) is None
+    explicit = tmp_path / "elsewhere" / "bak"
+    assert sweep_lm.resolve_backup_dir(explicit, mount_root=str(mount)) == (
+        os.path.abspath(str(explicit)))
+    assert sweep_lm.resolve_backup_dir(
+        str(mount / "custom"), mount_root=str(mount)) == str(mount / "custom")
+
+    # auto is disabled when the mount root does not exist at all
+    monkeypatch.setattr(sweep_lm, "_drive_is_mounted", lambda root: False)
+    missing_mount = tmp_path / "unmounted" / "MyDrive"
+    assert sweep_lm.resolve_backup_dir(
+        "auto", mount_root=str(missing_mount)) is None
+    with pytest.raises(ValueError, match="not mounted"):
+        sweep_lm.resolve_backup_dir(
+            str(missing_mount / "custom"), mount_root=str(missing_mount))
+
+
+def test_mirror_and_restore_results(tmp_path):
+    local = tmp_path / "results"
+    local.mkdir()
+    backup = tmp_path / "backup"
+    src = local / "lm_kronecker_tinystories_equal_total_s0.json"
+    src.write_text('{"a": 1}')
+    assert sweep_lm.mirror_file(None, str(src)) is False
+    assert sweep_lm.mirror_file(str(backup), str(src))
+    assert (backup / src.name).read_text() == '{"a": 1}'
+    assert not list(backup.glob(".tmp_*"))
+    # mirroring onto itself is a no-op
+    assert sweep_lm.mirror_file(str(local), str(src))
+
+    # seed backup with another run, a summary, and unrelated files
+    (backup / "lm_kronecker_tinystories_equal_active_s0.json").write_text(
+        '{"b": 2}')
+    (backup / "sweep_tinystories.json").write_text('{"s": 1}')
+    (backup / "notes.json").write_text("{}")
+    (backup / "ignore.txt").write_text("x")
+
+    fresh = tmp_path / "fresh_results"
+    fresh.mkdir()
+    (fresh / src.name).write_text('{"local": true}')  # local always wins
+    restored = sweep_lm.restore_missing_from_backup(str(backup), str(fresh))
+    assert sorted(restored) == [
+        "lm_kronecker_tinystories_equal_active_s0.json",
+        "sweep_tinystories.json",
+    ]
+    assert (fresh / src.name).read_text() == '{"local": true}'
+    assert (fresh / "lm_kronecker_tinystories_equal_active_s0.json"
+            ).read_text() == '{"b": 2}'
+    assert (fresh / "sweep_tinystories.json").read_text() == '{"s": 1}'
+    assert not (fresh / "notes.json").exists()
+    assert not (fresh / "ignore.txt").exists()
+    # second restore has nothing left to do; missing backup dir is harmless
+    assert sweep_lm.restore_missing_from_backup(str(backup), str(fresh)) == []
+    assert sweep_lm.restore_missing_from_backup(
+        str(tmp_path / "nope"), str(fresh)) == []
+
+
+def test_mirror_failure_warns_without_raising(tmp_path, capsys):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory")
+    src = tmp_path / "run.json"
+    src.write_text("{}")
+    assert sweep_lm.mirror_file(str(blocked), str(src)) is False
+    out = capsys.readouterr().out
+    assert "WARNING" in out and "mirror" in out
+    assert sweep_lm.mirror_file(str(tmp_path / "bak"), str(src)) is True
+    assert sweep_lm.mirror_file(str(tmp_path / "bak"),
+                                str(tmp_path / "missing.json")) is False
+    assert "WARNING" in capsys.readouterr().out

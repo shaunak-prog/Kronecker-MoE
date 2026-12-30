@@ -119,7 +119,11 @@ Harness exists: `train_lm.py --ffn <backend> --data tinystories --steps N`
 `sweep_lm.py --data tinystories --steps 5000` (5 backends × 2 regimes ×
 seeds {0,1,2,3}; protocol 2 = deterministic eval, jitter off, fixed 128-window
 validation subset, paired batch stream per seed; `--resume` skips valid
-results and rejects stale protocols/configs).
+results and rejects stale protocols/configs). On Colab, mount Drive at
+`/content/drive` and `sweep_lm.py --backup-dir auto` (default) mirrors every
+run + summary JSON to `/content/drive/MyDrive/kron_moe_results` atomically and
+`--resume` restores missing results on a fresh runtime (plain local folders
+are never mistaken for a mounted Drive; `--backup-dir none` disables).
 
 Acceptance criteria:
 - ≥5k steps × 5 backends on a T4/L4 (Colab) or this Mac overnight at 10× smaller step count
