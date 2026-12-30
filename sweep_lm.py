@@ -6,7 +6,9 @@ factorization buy validation loss for the same memory and/or the same
 compute?  We hold the transformer trunk, data, optimizer, lr, batch, seq,
 eval cadence and step count fixed and vary only the FFN backend. By default
 every configuration is trained at seeds {0, 1, 2, 3}; all backends share the
-same batch stream and validation subset for a given seed.
+same batch stream and validation subset for a given seed. Runs are seed-major
+(seed -> regime -> backend), so a time-limited session finishes complete
+matched seed blocks across both regimes before moving to the next seed.
 
 Two separate regimes (reported separately, never mixed):
 
@@ -731,6 +733,15 @@ def _print_summary(summary: dict) -> None:
             print(f"{regime:13s} {ffn:16s} {cell['total_params']:9,d} "
                   f"{cell['active_macs_per_token_layer']:10,d} {ppl_s} "
                   f"{std_s} {d_s} {cell['n_seeds']:2d} {sps_s}  {per_seed}")
+    mixed = []
+    for regime, rinfo in summary["regimes"].items():
+        for ffn, cell in rinfo["cells"].items():
+            devs = cell.get("devices") or []
+            if len(devs) > 1:
+                mixed.append(f"{regime}/{ffn} ({'+'.join(devs)})")
+    if mixed:
+        print("NOTE: cells mixing devices across seeds (CPU+GPU): "
+              + ", ".join(mixed))
 
 
 def main() -> None:
@@ -772,8 +783,8 @@ def main() -> None:
     _write_and_mirror_summary(
         summary_abs, build_summary(args, seeds, records, failures), backup_dir)
 
-    for regime in _selected_regimes(args):
-        for seed in seeds:
+    for seed in seeds:
+        for regime in _selected_regimes(args):
             for ffn, d_ff, kw in _selected_runs(args, regime):
                 run_path = run_out_path(args, regime, ffn, seed)
                 abs_run = os.path.join(ROOT, run_path)
