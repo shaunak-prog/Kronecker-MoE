@@ -13,6 +13,7 @@ data/
 checkpoints/
 results/figures/
 scripts/
+paper/
 *.pt
 *.pth
 *.npy
