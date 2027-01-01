@@ -13,6 +13,10 @@ Backends (--ffn):
   kronecker3       flat 3-factor Kronecker-MoE (V1)
   kronecker-hier   hierarchical 3-factor Kronecker-MoE (V2)
   kronecker-cal    2-factor + calibrated asymmetric init (V3)
+  kronecker-hybrid Kronecker experts + dense shared SwiGLU branch (V4)
+  kronecker-res    Kronecker base + per-expert low-rank residual (V4)
+  kronecker-monarch rank-permuted Kronecker / butterfly (V4)
+  kronecker-scale  calibrated Kronecker + per-projection output scales (V4)
   lowrank-moe      iso-storage low-rank dense-expert MoE control
   dense-moe        dense-expert MoE baseline (Mixtral-style)
   dense            dense SwiGLU FFN reference
@@ -62,7 +66,8 @@ SYN_SENTENCES = [
 ]
 
 FFN_CHOICES = ["kronecker", "kronecker3", "kronecker-hier", "kronecker-cal",
-               "lowrank-moe", "dense-moe", "dense"]
+               "kronecker-hybrid", "kronecker-res", "kronecker-monarch",
+               "kronecker-scale", "lowrank-moe", "dense-moe", "dense"]
 
 # Bump when the eval protocol or result schema changes incompatibly; sweep_lm
 # refuses to resume old-protocol JSONs so runs are never mixed silently.
@@ -170,6 +175,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--top-k-domains", type=int, default=1)
     ap.add_argument("--top-k-specialists", type=int, default=2)
     ap.add_argument("--jitter", type=float, default=0.1)
+    # Step-2 architectural variant knobs (ignored by other backends).
+    ap.add_argument("--dense-shared-ff", type=int, default=0,
+                    help="hybrid branch hidden width for kronecker-hybrid")
+    ap.add_argument("--res-rank", type=int, default=0,
+                    help="per-expert low-rank residual rank for kronecker-res")
+    ap.add_argument("--res-init-scale", type=float, default=0.1,
+                    help="initial residual scale for kronecker-res")
     # Optimizer/schedule knobs for research pilots. Defaults reproduce the
     # locked Phase-4 recipe bit-for-bit (single AdamW group, OneCycle 5%).
     ap.add_argument("--weight-decay", type=float, default=WEIGHT_DECAY)
@@ -209,6 +221,18 @@ def ffn_kwargs_from_args(args: argparse.Namespace) -> dict:
     if args.ffn == "kronecker-cal":
         return dict(n_experts=args.n_experts, rank=args.rank,
                     r_shared=args.r_shared, top_k=args.top_k, jitter=args.jitter)
+    if args.ffn == "kronecker-hybrid":
+        return dict(n_experts=args.n_experts, rank=args.rank,
+                    r_shared=args.r_shared, top_k=args.top_k,
+                    dense_shared_ff=args.dense_shared_ff, jitter=args.jitter)
+    if args.ffn == "kronecker-res":
+        return dict(n_experts=args.n_experts, rank=args.rank,
+                    r_shared=args.r_shared, top_k=args.top_k,
+                    res_rank=args.res_rank,
+                    res_init_scale=args.res_init_scale, jitter=args.jitter)
+    if args.ffn in ("kronecker-monarch", "kronecker-scale"):
+        return dict(n_experts=args.n_experts, rank=args.rank,
+                    r_shared=args.r_shared, top_k=args.top_k, jitter=args.jitter)
     if args.ffn == "lowrank-moe":
         return dict(n_experts=args.n_experts, top_k=args.top_k,
                     rank=args.rank, r_shared=args.r_shared, jitter=args.jitter)
@@ -220,8 +244,9 @@ def ffn_kwargs_from_args(args: argparse.Namespace) -> dict:
 
 
 def _is_bank_param(name: str) -> bool:
-    """Bank/factor params for V3 / low-rank parameter-group pilots."""
+    """Bank/factor params for V3 / low-rank/residual parameter-group pilots."""
     return (".A." in name or ".B." in name or ".C." in name
+            or ".res_U." in name or ".res_V." in name
             or name.endswith((".U", ".V")))
 
 

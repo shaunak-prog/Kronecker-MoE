@@ -7,6 +7,10 @@ MoE FFN can train end-to-end. Swap FFN backends with ``ffn=`` to benchmark:
                                                       C conditioned specialist)
     "kronecker-cal"   -> CalibratedKroneckerMoEMLP  (V3: 2-factor + calibrated
                                                       asymmetric init)
+    "kronecker-hybrid" -> HybridKroneckerMoEMLP (V4: + dense shared branch)
+    "kronecker-res"    -> ResidualKroneckerMoEMLP (V4: + low-rank residual)
+    "kronecker-monarch" -> MonarchKroneckerMoEMLP (V4: permuted Kronecker)
+    "kronecker-scale"  -> ScaledKroneckerMoEMLP (V4: per-projection scale)
     "lowrank-moe"     -> LowRankMoEMLP   (iso-storage low-rank dense control)
     "dense-moe"       -> DenseMoEMLP     (Mixtral-style baseline)
     "dense"           -> DenseSwiGLUMLP  (non-MoE reference)
@@ -73,6 +77,18 @@ def _make_ffn(kind: str, d_model: int, d_ff: int, ffn_kwargs: Optional[Dict]) ->
     if kind == "kronecker-cal":
         from .layer4 import CalibratedKroneckerMoEMLP
         return CalibratedKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-hybrid":
+        from .variants import HybridKroneckerMoEMLP
+        return HybridKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-res":
+        from .variants import ResidualKroneckerMoEMLP
+        return ResidualKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-monarch":
+        from .variants import MonarchKroneckerMoEMLP
+        return MonarchKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-scale":
+        from .variants import ScaledKroneckerMoEMLP
+        return ScaledKroneckerMoEMLP(d_model, d_ff, **kw)
     if kind == "lowrank-moe":
         from .baselines import LowRankMoEMLP
         return LowRankMoEMLP(d_model, d_ff, **kw)

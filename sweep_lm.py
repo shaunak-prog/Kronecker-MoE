@@ -172,14 +172,16 @@ def active_macs_per_token(ffn: str, d_model: int, d_ff: int, kw: dict) -> int:
     if ffn == "dense-moe":
         e, k = kw.get("n_experts", 8), kw.get("top_k", 2)
         return k * 3 * d_model * d_ff + d_model * e
-    if ffn == "kronecker":
+    if ffn in ("kronecker", "kronecker-cal", "kronecker-monarch",
+               "kronecker-scale", "kronecker-hybrid", "kronecker-res"):
         e, r = kw.get("n_experts", 8), kw.get("rank", 2)
         k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
-        return (k * r + rs) * _pair_macs_per_rank(d_model, d_ff) + d_model * e
-    if ffn == "kronecker-cal":
-        e, r = kw.get("n_experts", 8), kw.get("rank", 2)
-        k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
-        return (k * r + rs) * _pair_macs_per_rank(d_model, d_ff) + d_model * e
+        macs = (k * r + rs) * _pair_macs_per_rank(d_model, d_ff) + d_model * e
+        if ffn == "kronecker-hybrid":
+            macs += 3 * d_model * kw.get("dense_shared_ff", 0)
+        elif ffn == "kronecker-res":
+            macs += k * kw.get("res_rank", 0) * 3 * (d_model + d_ff)
+        return macs
     if ffn == "lowrank-moe":
         e, r = kw.get("n_experts", 8), kw.get("rank", 2)
         k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
@@ -219,18 +221,19 @@ def model_stats(ffn: str, d_ff: int, kw: dict,
 def backend_flags(ffn: str, kw: dict) -> list[str]:
     """Translate an FFN-layer kwargs dict into train_lm.py CLI flags."""
     flags: list[str] = []
-    if ffn in ("kronecker", "kronecker3"):
+    if ffn in ("kronecker", "kronecker3", "kronecker-cal", "kronecker-hybrid",
+               "kronecker-res", "kronecker-monarch", "kronecker-scale",
+               "lowrank-moe"):
         flags += ["--n-experts", str(kw["n_experts"]),
                   "--rank", str(kw["rank"]),
                   "--r-shared", str(kw["r_shared"]),
                   "--top-k", str(kw["top_k"]),
                   "--jitter", str(kw["jitter"])]
-    elif ffn in ("kronecker-cal", "lowrank-moe"):
-        flags += ["--n-experts", str(kw["n_experts"]),
-                  "--rank", str(kw["rank"]),
-                  "--r-shared", str(kw["r_shared"]),
-                  "--top-k", str(kw["top_k"]),
-                  "--jitter", str(kw["jitter"])]
+        if ffn == "kronecker-hybrid":
+            flags += ["--dense-shared-ff", str(kw.get("dense_shared_ff", 0))]
+        elif ffn == "kronecker-res":
+            flags += ["--res-rank", str(kw.get("res_rank", 0)),
+                      "--res-init-scale", str(kw.get("res_init_scale", 0.1))]
     elif ffn == "kronecker-hier":
         flags += ["--n-domains", str(kw["n_domains"]),
                   "--n-specialists", str(kw["n_specialists"]),

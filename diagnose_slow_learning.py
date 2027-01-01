@@ -125,29 +125,47 @@ def init_stats(model: MiniLM, d_model: int = 128, d_ff: int = 352) -> dict:
     return out
 
 
+def _param_group(name: str) -> str:
+    if ".res_U." in name:
+        return "res_U"
+    if ".res_V." in name:
+        return "res_V"
+    if ".A." in name:
+        return "bank_A"
+    if ".B." in name:
+        return "bank_B"
+    if ".C." in name:
+        return "bank_C"
+    if name.endswith(".U"):
+        return "lowrank_U"
+    if name.endswith(".V"):
+        return "lowrank_V"
+    if "router" in name or ".coarse." in name or ".fine" in name:
+        return "router"
+    if ".ffn." in name:
+        return "ffn_other"
+    return "trunk_embed"
+
+
 def grad_group_norms(model: MiniLM) -> dict:
     groups: dict[str, list[float]] = {}
     for name, p in model.named_parameters():
         if p.grad is None:
             continue
-        if ".A." in name:
-            key = "bank_A"
-        elif ".B." in name:
-            key = "bank_B"
-        elif ".C." in name:
-            key = "bank_C"
-        elif name.endswith(".U"):
-            key = "lowrank_U"
-        elif name.endswith(".V"):
-            key = "lowrank_V"
-        elif "router" in name or ".coarse." in name or ".fine" in name:
-            key = "router"
-        elif ".ffn." in name:
-            key = "ffn_other"
-        else:
-            key = "trunk_embed"
-        groups.setdefault(key, []).append(float(p.grad.detach().pow(2).sum()))
+        groups.setdefault(_param_group(name), []).append(
+            float(p.grad.detach().pow(2).sum()))
     return {k: math.sqrt(sum(v)) for k, v in sorted(groups.items())}
+
+
+def param_group_rms(model: MiniLM) -> dict:
+    """Current per-group parameter RMS (factor/product scale telemetry)."""
+    groups: dict[str, list[float]] = {}
+    for name, p in model.named_parameters():
+        groups.setdefault(_param_group(name), []).append(
+            float(p.detach().pow(2).sum()))
+    return {k: math.sqrt(sum(v) / max(1, sum(
+        q.numel() for n, q in model.named_parameters()
+        if _param_group(n) == k))) for k, v in sorted(groups.items())}
 
 
 def _make_model(ffn: str, d_ff: int, kw: dict, vocab_size: int) -> MiniLM:
@@ -193,6 +211,15 @@ def probe_train(model: MiniLM, steps: int, data: str = "tinystories",
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     sch = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=lr, total_steps=steps, pct_start=0.05)
+    # Capture residual-branch output scale without changing the model forward.
+    branch_rms: dict[str, float] = {}
+    hooks = []
+    for bi, block in enumerate(model.blocks):
+        def _hook(mod, inp, out, bi=bi):
+            with torch.no_grad():
+                branch_rms[f"block{bi}_ffn_output_rms"] = float(
+                    out.pow(2).mean().sqrt())
+        hooks.append(block.ffn.register_forward_hook(_hook))
     gen = torch.Generator().manual_seed(0)
     curve = []
     t0 = time.perf_counter()
@@ -203,19 +230,29 @@ def probe_train(model: MiniLM, steps: int, data: str = "tinystories",
         _, losses = model(win[:, :-1], win[:, 1:])
         opt.zero_grad(set_to_none=True)
         losses["total"].backward()
+        is_eval = (step % eval_every == 0 or step == steps - 1)
+        gnorms = grad_group_norms(model) if is_eval else None
         torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP)
-        gnorms = grad_group_norms(model)
         opt.step()
         sch.step()
-        if step % eval_every == 0 or step == steps - 1:
+        if is_eval:
             train_ce = float(losses["ce"].detach())
+            train_branch = dict(branch_rms)
             model.eval()
             with torch.no_grad():
                 _, vl = model(val_eval[:, :-1], val_eval[:, 1:])
                 val_ce = float(vl["ce"])
-            curve.append({"step": step, "train_ce": train_ce,
-                          "val_ce": val_ce, "val_ppl": math.exp(val_ce),
-                          "grad_groups_l2": gnorms})
+            eval_branch = dict(branch_rms)
+            curve.append({
+                "step": step, "train_ce": train_ce,
+                "val_ce": val_ce, "val_ppl": math.exp(val_ce),
+                "grad_groups_l2": gnorms,
+                "param_group_rms": param_group_rms(model),
+                "branch_rms_train": train_branch,
+                "branch_rms_eval": eval_branch,
+            })
+    for h in hooks:
+        h.remove()
     return {"curve": curve, "secs": time.perf_counter() - t0}
 
 

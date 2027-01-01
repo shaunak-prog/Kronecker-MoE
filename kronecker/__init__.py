@@ -29,6 +29,12 @@ from .layer4 import CalibratedKroneckerMoEMLP
 from .peer import ProductKeyMemory, hash_collisions
 from .router import load_balance_loss, topk_gating
 from .transformer import MiniLM
+from .variants import (
+    HybridKroneckerMoEMLP,
+    MonarchKroneckerMoEMLP,
+    ResidualKroneckerMoEMLP,
+    ScaledKroneckerMoEMLP,
+)
 
 __version__ = "0.1.0"
 
@@ -37,6 +43,10 @@ __all__ = [
     "Kronecker3MoEMLP",
     "HierarchicalKroneckerMoEMLP",
     "CalibratedKroneckerMoEMLP",
+    "HybridKroneckerMoEMLP",
+    "ResidualKroneckerMoEMLP",
+    "MonarchKroneckerMoEMLP",
+    "ScaledKroneckerMoEMLP",
     "MiniLM",
     "ProductKeyMemory",
     "hash_collisions",

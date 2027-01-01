@@ -42,7 +42,8 @@ import research_sweep
 import sweep_lm
 
 PRESET_ORDER = ["iso_total_724", "calibrated", "iso_total_632",
-                "lowrank", "optimizer"]
+                "lowrank", "optimizer", "capacity_total",
+                "capacity_active", "factor_aligned", "longer", "architecture"]
 LOCKED_DIR_DEFAULT = "results/kron_moe_results"
 MAX_SEED = 3
 
@@ -67,6 +68,11 @@ CFG_LABELS = {
     "kronecker_cal_r2": "Kron-V3\n(r=2)",
     "lowrank_r2": "Low-rank\n(r=2)",
     "kronecker_cal_r6_opt": "Kron-V3 opt\n(r=6)",
+    "kronecker_cal_r6_base": "Kron-V3 base\n(r=6)",
+    "monarch_r6": "Monarch\n(r=6)",
+    "scale_r6": "Scaled\n(r=6)",
+    "hybrid_r5_d30": "Hybrid\n(r=5+d30)",
+    "res_r4_res2": "Residual\n(r=4+res2)",
 }
 
 
@@ -414,10 +420,12 @@ def _pm_tex(mean, std, sign=False):
 
 def _cell_line(c, anchor_name):
     p = c["final_val_ppl"]
+    sps = c.get("steps_per_s_mean")
+    sps_s = f", steps/s={sps:.2f}" if sps is not None else ""
     s = (f"{c['name']}: {_pm(p['mean'], p['std'], sep='±')} "
          f"(n={c['n_seeds']}) "
          f"[total={c['total_params']:,}, FFN={c['ffn_params']:,}, "
-         f"MACs={c['active_macs_per_token_layer']:,}]")
+         f"MACs={c['active_macs_per_token_layer']:,}{sps_s}]")
     da = c["delta_ppl_vs_anchor"]
     if da and c["name"] != anchor_name:
         s += (f"; Δ vs {anchor_name} = "
@@ -447,8 +455,9 @@ def write_report(analysis, out_dir):
             for c in group["cells"].values():
                 a(f"- {_cell_line(c, group['anchor'])}")
             a("\n| Config | Backend | Total | FFN | Active MACs | "
-              "Val ppl (mean±sd) | n | Δ vs anchor | Locked old-Kron Δ |")
-            a("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+              "Val ppl (mean±sd) | n | Steps/s | Δ vs anchor | "
+              "Locked old-Kron Δ |")
+            a("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
             for name, c in group["cells"].items():
                 p = c["final_val_ppl"]
                 da = c["delta_ppl_vs_anchor"]
@@ -462,11 +471,13 @@ def write_report(analysis, out_dir):
                 os_ = (_pm(old["delta_mean"], old["delta_std"], sign=True)
                        + f" ({old['wins']}/{old['n']})"
                        if old and old.get("n", 0) > 0 else "–")
+                sps = c.get("steps_per_s_mean")
+                sps_s = f"{sps:.2f}" if sps is not None else "–"
                 a(f"| {name} | {c['ffn']} d_ff={c['d_ff']} | "
                   f"{c['total_params']:,} | {c['ffn_params']:,} | "
                   f"{c['active_macs_per_token_layer']:,} | "
-                  f"{_pm(p['mean'], p['std'])} | {c['n_seeds']} | {ds} | "
-                  f"{os_} |")
+                  f"{_pm(p['mean'], p['std'])} | {c['n_seeds']} | {sps_s} | "
+                  f"{ds} | {os_} |")
             a("")
             # per-seed + old-init reference
             a("Per-seed final validation perplexity (and matching locked "

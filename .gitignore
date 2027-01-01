@@ -13,7 +13,6 @@ data/
 checkpoints/
 results/figures/
 scripts/
-paper/
 posts/
 *.pt
 *.pth
