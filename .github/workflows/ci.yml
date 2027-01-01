@@ -16,7 +16,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest
+          pip install numpy pytest matplotlib
       - name: Install the package (so tests import it, not a path hack)
         run: pip install -e .
       - name: Verify the Kronecker identity end-to-end
@@ -29,3 +29,8 @@ jobs:
         run: |
           python train_toy.py --ffn kronecker3 --task overfit --smoke --steps 120
           python train_toy.py --ffn kronecker-hier --task overfit --smoke --steps 120
+      - name: Post-Phase-4 lineages smoke (V3 calibrated init, low-rank control)
+        run: |
+          python train_toy.py --ffn kronecker-cal --task overfit --smoke --steps 120
+          python train_toy.py --ffn lowrank-moe --task overfit --smoke --steps 120
+          python research_sweep.py --preset iso_total_724 --dry

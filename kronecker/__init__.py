@@ -9,7 +9,13 @@ Public API:
 
 from .device import pick_device, setup_cpu_threads
 from .dims import factor_pair, factor_triple, kron_pair, kron_triple, profile, profile_hier
-from .init import init_kron_banks, init_kron_triple
+from .init import (
+    calibrated_bank_scales,
+    calibrated_triple_scales,
+    dense_default_std,
+    init_kron_banks,
+    init_kron_triple,
+)
 from .kron import (
     kronecker_apply,
     kronecker_apply3,
@@ -19,6 +25,7 @@ from .kron import (
 )
 from .layer import KroneckerMoEMLP
 from .layer3 import HierarchicalKroneckerMoEMLP, Kronecker3MoEMLP
+from .layer4 import CalibratedKroneckerMoEMLP
 from .peer import ProductKeyMemory, hash_collisions
 from .router import load_balance_loss, topk_gating
 from .transformer import MiniLM
@@ -29,6 +36,7 @@ __all__ = [
     "KroneckerMoEMLP",
     "Kronecker3MoEMLP",
     "HierarchicalKroneckerMoEMLP",
+    "CalibratedKroneckerMoEMLP",
     "MiniLM",
     "ProductKeyMemory",
     "hash_collisions",
@@ -45,6 +53,9 @@ __all__ = [
     "profile_hier",
     "init_kron_banks",
     "init_kron_triple",
+    "calibrated_bank_scales",
+    "calibrated_triple_scales",
+    "dense_default_std",
     "topk_gating",
     "load_balance_loss",
     "pick_device",

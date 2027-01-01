@@ -1,0 +1,246 @@
+{
+ "dense_66": {
+  "config": {
+   "ffn": "dense",
+   "d_ff": 66,
+   "ffn_kwargs": {}
+  },
+  "total_params": 631936,
+  "ffn_params": 50688,
+  "init": {
+   "rms_gate": 0.05069815367460251,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 0.9934768592318729,
+   "rms_up": 0.05066462606191635,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.9928198548848749,
+   "rms_down": 0.07127640396356583,
+   "dense_ref_down": 0.07106690545187015,
+   "ratio_down": 1.0029479053627508,
+   "rms_mean": 0.05754639456669489,
+   "dense_ref_mean": 0.057709659355945304,
+   "ratio_mean": 0.9971709278642
+  },
+  "grad_groups_l2": {
+   "ffn_other": 0.18797478906095663,
+   "trunk_embed": 0.6792865303739858
+  },
+  "step0_loss": 8.040205001831055
+ },
+ "kronecker_r2": {
+  "config": {
+   "ffn": "kronecker",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 2,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   }
+  },
+  "total_params": 632256,
+  "ffn_params": 51008,
+  "init": {
+   "rms_gate": 0.0005050932920604842,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 0.00989776670440595,
+   "rms_up": 0.0004961652562625917,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.009722813647524841,
+   "rms_down": 0.00036254252678639265,
+   "dense_ref_down": 0.03077287274483318,
+   "ratio_down": 0.011781237643705662,
+   "rms_mean": 0.00045460035836982285,
+   "dense_ref_mean": 0.044278315120266316,
+   "ratio_mean": 0.010266884752390926,
+   "bank_A_rms": 0.32118964195251465,
+   "bank_B_rms": 0.0010008037400742371
+  },
+  "grad_groups_l2": {
+   "bank_A": 3.246546007168634e-08,
+   "bank_B": 1.014712965936472e-05,
+   "router": 0.02166473848159315,
+   "trunk_embed": 0.601315381355845
+  },
+  "step0_loss": 8.053264617919922
+ },
+ "kronecker_cal_r2": {
+  "config": {
+   "ffn": "kronecker-cal",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 2,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   }
+  },
+  "total_params": 632256,
+  "ffn_params": 51008,
+  "init": {
+   "rms_gate": 0.05155087217163717,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 1.010186660927616,
+   "rms_up": 0.050639653861860374,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.9923305017017402,
+   "rms_down": 0.03155527508466336,
+   "dense_ref_down": 0.03077287274483318,
+   "ratio_down": 1.0254250666266296,
+   "rms_mean": 0.04458193370605363,
+   "dense_ref_mean": 0.044278315120266316,
+   "ratio_mean": 1.0068570492116207,
+   "bank_A_rms": 0.32118964195251465,
+   "bank_B_rms": 0.09713368862867355
+  },
+  "grad_groups_l2": {
+   "bank_A": 0.03867713005202444,
+   "bank_B": 0.10092926703033551,
+   "router": 0.029961441491499742,
+   "trunk_embed": 0.7216368857977274
+  },
+  "step0_loss": 8.043367385864258
+ },
+ "dense_704": {
+  "config": {
+   "ffn": "dense",
+   "d_ff": 704,
+   "ffn_kwargs": {}
+  },
+  "total_params": 1121920,
+  "ffn_params": 540672,
+  "init": {
+   "rms_gate": 0.050980985164642334,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 0.999019201902182,
+   "rms_up": 0.051073215901851654,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 1.0008265478602905,
+   "rms_down": 0.02176850661635399,
+   "dense_ref_down": 0.02175970699446223,
+   "ratio_down": 1.0004043998337844,
+   "rms_mean": 0.04127423589428266,
+   "dense_ref_mean": 0.041273926536809336,
+   "ratio_mean": 1.0000074952275997
+  },
+  "grad_groups_l2": {
+   "ffn_other": 0.2913147226175477,
+   "trunk_embed": 0.6473250158634445
+  },
+  "step0_loss": 8.030216217041016
+ },
+ "kronecker_r6": {
+  "config": {
+   "ffn": "kronecker",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   }
+  },
+  "total_params": 724416,
+  "ffn_params": 143168,
+  "init": {
+   "rms_gate": 0.0008695129407517207,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 0.017038904236708615,
+   "rms_up": 0.0008633941403853304,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.016919000726823726,
+   "rms_down": 0.0006089772245486434,
+   "dense_ref_down": 0.03077287274483318,
+   "ratio_down": 0.019789417439127183,
+   "rms_mean": 0.0007806281018952315,
+   "dense_ref_mean": 0.044278315120266316,
+   "ratio_mean": 0.017630031761030937,
+   "bank_A_rms": 0.31874218583106995,
+   "bank_B_rms": 0.0009993302713458736
+  },
+  "grad_groups_l2": {
+   "bank_A": 1.355759591110149e-07,
+   "bank_B": 4.115817132386786e-05,
+   "router": 0.022168026700343207,
+   "trunk_embed": 0.5823346385829874
+  },
+  "step0_loss": 8.041131019592285
+ },
+ "kronecker_cal_r6": {
+  "config": {
+   "ffn": "kronecker-cal",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   }
+  },
+  "total_params": 724416,
+  "ffn_params": 143168,
+  "init": {
+   "rms_gate": 0.0512365415996457,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 1.004027064832126,
+   "rms_up": 0.05087598773045895,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.9969616807977759,
+   "rms_down": 0.030602255756257964,
+   "dense_ref_down": 0.03077287274483318,
+   "ratio_down": 0.9944556041293264,
+   "rms_mean": 0.0442382616954542,
+   "dense_ref_mean": 0.044278315120266316,
+   "ratio_mean": 0.999095416690917,
+   "bank_A_rms": 0.31874218583106995,
+   "bank_B_rms": 0.0560103307167689
+  },
+  "grad_groups_l2": {
+   "bank_A": 0.04295053008139626,
+   "bank_B": 0.1470099807511153,
+   "router": 0.03332670831913654,
+   "trunk_embed": 0.7471275659471895
+  },
+  "step0_loss": 8.049957275390625
+ },
+ "lowrank_r6": {
+  "config": {
+   "ffn": "lowrank-moe",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   }
+  },
+  "total_params": 724416,
+  "ffn_params": 143168,
+  "init": {
+   "rms_gate": 0.051051293267718456,
+   "dense_ref_gate": 0.051031036307982884,
+   "ratio_gate": 1.000396953720738,
+   "rms_up": 0.050282562834788644,
+   "dense_ref_up": 0.051031036307982884,
+   "ratio_up": 0.9853329752373232,
+   "rms_down": 0.03144497015898785,
+   "dense_ref_down": 0.03077287274483318,
+   "ratio_down": 1.0218405808169964,
+   "rms_mean": 0.04425960875383165,
+   "dense_ref_mean": 0.044278315120266316,
+   "ratio_mean": 0.9995775275914665
+  },
+  "grad_groups_l2": {
+   "lowrank_U": 0.017164968589866936,
+   "lowrank_V": 0.23715323574972513,
+   "router": 0.033256816053293545,
+   "trunk_embed": 0.7085025533521074
+  },
+  "step0_loss": 8.040566444396973
+ }
+}

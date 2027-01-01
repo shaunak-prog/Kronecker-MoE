@@ -1,0 +1,360 @@
+{
+ "protocol": 2,
+ "preset": "iso_total_724",
+ "goal": "compare at ~724K total params (equal_active Kronecker r=6)",
+ "anchor": "kronecker_cal_r6",
+ "data": "tinystories",
+ "steps": 2000,
+ "seeds": [
+  0,
+  1
+ ],
+ "batch": 16,
+ "seq": 64,
+ "lr": 0.0015,
+ "eval_every": 200,
+ "vocab": 3000,
+ "cells": {
+  "dense186": {
+   "name": "dense186",
+   "ffn": "dense",
+   "d_ff": 186,
+   "ffn_kwargs": {},
+   "extra": [],
+   "total_params": 724096,
+   "ffn_params": 142848,
+   "active_macs_per_token_layer": 71424,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 36.52439264833244,
+    "std": 0.45086299214034775,
+    "min": 36.20558436920394,
+    "max": 36.843200927460934,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5979422330856323,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 14.557277536573476
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 0.7359727962739946,
+    "std": 0.06055910504486667,
+    "n": 2,
+    "min": 0.6931510424341809,
+    "max": 0.7787945501138083
+   },
+   "per_seed": {
+    "0": {
+     "name": "dense186",
+     "ffn": "dense",
+     "d_ff": 186,
+     "ffn_kwargs": {},
+     "extra": [],
+     "total_params": 724096,
+     "ffn_params": 142848,
+     "active_macs_per_token_layer": 71424,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 139.9981423750287,
+     "final_val_ce": 3.5892133712768555,
+     "final_val_ppl": 36.20558436920394,
+     "result_path": "results/research/lm_dense_tinystories_iso_total_724_dense186_s0.json"
+    },
+    "1": {
+     "name": "dense186",
+     "ffn": "dense",
+     "d_ff": 186,
+     "ffn_kwargs": {},
+     "extra": [],
+     "total_params": 724096,
+     "ffn_params": 142848,
+     "active_macs_per_token_layer": 71424,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 134.8740333019523,
+     "final_val_ce": 3.606671094894409,
+     "final_val_ppl": 36.843200927460934,
+     "result_path": "results/research/lm_dense_tinystories_iso_total_724_dense186_s1.json"
+    }
+   }
+  },
+  "dense_moe23": {
+   "name": "dense_moe23",
+   "ffn": "dense-moe",
+   "d_ff": 23,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724608,
+   "ffn_params": 143360,
+   "active_macs_per_token_layer": 18688,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 37.85551269095016,
+    "std": 0.4887426172537356,
+    "min": 37.50991947203518,
+    "max": 38.201105909865134,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.633734941482544,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 12.069929747853386
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 2.067092838891714,
+    "std": 0.0984387301582545,
+    "n": 2,
+    "min": 1.9974861452654196,
+    "max": 2.1366995325180085
+   },
+   "per_seed": {
+    "0": {
+     "name": "dense_moe23",
+     "ffn": "dense-moe",
+     "d_ff": 23,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724608,
+     "ffn_params": 143360,
+     "active_macs_per_token_layer": 18688,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 167.57351067394484,
+     "final_val_ce": 3.624605417251587,
+     "final_val_ppl": 37.50991947203518,
+     "result_path": "results/research/lm_dense-moe_tinystories_iso_total_724_dense_moe23_s0.json"
+    },
+    "1": {
+     "name": "dense_moe23",
+     "ffn": "dense-moe",
+     "d_ff": 23,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724608,
+     "ffn_params": 143360,
+     "active_macs_per_token_layer": 18688,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 163.8699672439834,
+     "final_val_ce": 3.642864465713501,
+     "final_val_ppl": 38.201105909865134,
+     "result_path": "results/research/lm_dense-moe_tinystories_iso_total_724_dense_moe23_s1.json"
+    }
+   }
+  },
+  "kronecker_cal_r6": {
+   "name": "kronecker_cal_r6",
+   "ffn": "kronecker-cal",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 273920,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 35.78841985205844,
+    "std": 0.3903038870954811,
+    "min": 35.51243332676976,
+    "max": 36.064406377347126,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5775946378707886,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 2.631722847664422
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 0.0,
+    "std": 0.0,
+    "n": 2,
+    "min": 0.0,
+    "max": 0.0
+   },
+   "per_seed": {
+    "0": {
+     "name": "kronecker_cal_r6",
+     "ffn": "kronecker-cal",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 788.3631908179959,
+     "final_val_ce": 3.569882869720459,
+     "final_val_ppl": 35.51243332676976,
+     "result_path": "results/research/lm_kronecker-cal_tinystories_iso_total_724_kronecker_cal_r6_s0.json"
+    },
+    "1": {
+     "name": "kronecker_cal_r6",
+     "ffn": "kronecker-cal",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 733.5293612680398,
+     "final_val_ce": 3.585306406021118,
+     "final_val_ppl": 36.064406377347126,
+     "result_path": "results/research/lm_kronecker-cal_tinystories_iso_total_724_kronecker_cal_r6_s1.json"
+    }
+   }
+  },
+  "lowrank_r6": {
+   "name": "lowrank_r6",
+   "ffn": "lowrank-moe",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 19744,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 41.0670255586452,
+    "std": 0.841000678027798,
+    "min": 40.472348276229255,
+    "max": 41.661702841061135,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.715100646018982,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 7.729408891691117
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 5.278605706586752,
+    "std": 0.45069679093231696,
+    "n": 2,
+    "min": 4.959914949459495,
+    "max": 5.5972964637140095
+   },
+   "per_seed": {
+    "0": {
+     "name": "lowrank_r6",
+     "ffn": "lowrank-moe",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 19744,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 268.6324526499957,
+     "final_val_ce": 3.7006189823150635,
+     "final_val_ppl": 40.472348276229255,
+     "result_path": "results/research/lm_lowrank-moe_tinystories_iso_total_724_lowrank_r6_s0.json"
+    },
+    "1": {
+     "name": "lowrank_r6",
+     "ffn": "lowrank-moe",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 19744,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 249.57257787906565,
+     "final_val_ce": 3.7295823097229004,
+     "final_val_ppl": 41.661702841061135,
+     "result_path": "results/research/lm_lowrank-moe_tinystories_iso_total_724_lowrank_r6_s1.json"
+    }
+   }
+  }
+ },
+ "failures": []
+}

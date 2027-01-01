@@ -90,11 +90,13 @@ def test_run_out_path_encodes_seed_and_tag():
     args = sweep_lm.build_parser().parse_args(
         ["--data", "tinystories", "--tag", "smoke"])
     assert sweep_lm.run_out_path(args, "equal_total", "kronecker", 2) == (
-        "results/lm_kronecker_tinystories_equal_total_s2_smoke.json")
+        "results/kron_moe_results/lm_kronecker_tinystories_"
+        "equal_total_s2_smoke.json")
     args = sweep_lm.build_parser().parse_args(
         ["--data", "tinystories"])
     assert sweep_lm.run_out_path(args, "equal_active", "dense-moe", 0) == (
-        "results/lm_dense-moe_tinystories_equal_active_s0.json")
+        "results/kron_moe_results/lm_dense-moe_tinystories_"
+        "equal_active_s0.json")
 
 
 def _fake_res(args, ffn, d_ff, kw, seed, protocol=train_lm.PROTOCOL):

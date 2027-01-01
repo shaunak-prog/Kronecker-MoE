@@ -42,12 +42,12 @@ vocabulary is tiny, so its actual total params are smaller -- the matched
 FFN geometry and active-MAC column are unchanged).
 
 Each run is a separate `train_lm.py` subprocess that writes
-`results/lm_<ffn>_<data>_<regime>_s<seed>[_<tag>].json` immediately on
-completion, so a Colab disconnect keeps finished runs (`--resume` skips
-matching finished files and refuses stale protocol/config JSONs). A
-rolled-up `results/sweep_<data>[_<tag>].json` (mean/std/min/max per cell,
-per-seed records, paired delta vs the regime anchor) is rebuilt from all
-valid on-disk run files after every run. A failed run does not abort the
+`results/kron_moe_results/lm_<ffn>_<data>_<regime>_s<seed>[_<tag>].json`
+immediately on completion, so a Colab disconnect keeps finished runs
+(`--resume` skips matching finished files and refuses stale protocol/config
+JSONs). A rolled-up `results/kron_moe_results/sweep_<data>[_<tag>].json`
+(mean/std/min/max per cell, per-seed records, paired delta vs the regime
+anchor) is rebuilt from all valid on-disk run files after every run. A failed run does not abort the
 sweep: it is recorded under "failures", the remaining runs continue, and the
 process exits non-zero at the end (rerun with --resume to retry failures).
 
@@ -91,6 +91,8 @@ BACKENDS = ["kronecker", "kronecker3", "kronecker-hier", "dense-moe", "dense"]
 DEFAULT_SEEDS = [0, 1, 2, 3]
 DRIVE_MOUNT_ROOT = "/content/drive/MyDrive"
 DEFAULT_BACKUP_SUBDIR = "kron_moe_results"
+# Locked Phase-4 artifacts live here (tracked in git); --resume skips them.
+RESULTS_REL = "results/kron_moe_results"
 
 # Trunk geometry shared by every run (train_lm.py defaults).
 BASE_MODEL = dict(d_model=128, n_layers=2, n_heads=4, vocab_size=3000)
@@ -174,6 +176,15 @@ def active_macs_per_token(ffn: str, d_model: int, d_ff: int, kw: dict) -> int:
         e, r = kw.get("n_experts", 8), kw.get("rank", 2)
         k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
         return (k * r + rs) * _pair_macs_per_rank(d_model, d_ff) + d_model * e
+    if ffn == "kronecker-cal":
+        e, r = kw.get("n_experts", 8), kw.get("rank", 2)
+        k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
+        return (k * r + rs) * _pair_macs_per_rank(d_model, d_ff) + d_model * e
+    if ffn == "lowrank-moe":
+        e, r = kw.get("n_experts", 8), kw.get("rank", 2)
+        k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
+        # per rank across gate/up/down: 3 projections x (d_in + d_out)
+        return (k * r + rs) * 3 * (d_model + d_ff) + d_model * e
     if ffn == "kronecker3":
         e, r = kw.get("n_experts", 8), kw.get("rank", 2)
         k, rs = kw.get("top_k", 2), kw.get("r_shared", 1)
@@ -209,6 +220,12 @@ def backend_flags(ffn: str, kw: dict) -> list[str]:
     """Translate an FFN-layer kwargs dict into train_lm.py CLI flags."""
     flags: list[str] = []
     if ffn in ("kronecker", "kronecker3"):
+        flags += ["--n-experts", str(kw["n_experts"]),
+                  "--rank", str(kw["rank"]),
+                  "--r-shared", str(kw["r_shared"]),
+                  "--top-k", str(kw["top_k"]),
+                  "--jitter", str(kw["jitter"])]
+    elif ffn in ("kronecker-cal", "lowrank-moe"):
         flags += ["--n-experts", str(kw["n_experts"]),
                   "--rank", str(kw["rank"]),
                   "--r-shared", str(kw["r_shared"]),
@@ -322,13 +339,13 @@ def run_out_path(args: argparse.Namespace, regime: str, ffn: str,
                  seed: int) -> str:
     """Per-run result path (relative to ROOT), matching train_lm.py's --tag."""
     tag = run_tag(regime, seed, args.tag)
-    return f"results/lm_{ffn}_{args.data}_{tag}.json"
+    return f"{RESULTS_REL}/lm_{ffn}_{args.data}_{tag}.json"
 
 
 def summary_out_path(args: argparse.Namespace) -> str:
     name = f"sweep_{args.data}_{args.tag}.json" if args.tag \
         else f"sweep_{args.data}.json"
-    return f"results/{name}"
+    return f"{RESULTS_REL}/{name}"
 
 
 # ----------------------------------------------------------- Colab Drive backup
@@ -427,7 +444,7 @@ def restore_missing_from_backup(backup_dir: str | None,
     if not backup_dir or not os.path.isdir(backup_dir):
         return []
     if results_dir is None:
-        results_dir = os.path.join(ROOT, "results")
+        results_dir = os.path.join(ROOT, RESULTS_REL)
     try:
         names = sorted(os.listdir(backup_dir))
         os.makedirs(results_dir, exist_ok=True)
@@ -588,14 +605,15 @@ def _discover_records(args: argparse.Namespace) -> dict:
     for regime, spec in REGIMES.items():
         for ffn, d_ff, kw in spec["runs"]:
             prefix = f"lm_{ffn}_{args.data}_{regime}_s"
+            results_abs = os.path.join(ROOT, RESULTS_REL)
             if args.tag:
                 pattern = os.path.join(
-                    ROOT, "results",
+                    results_abs,
                     f"{prefix}*_{glob.escape(args.tag)}.json")
                 rx = re.compile(
                     rf"^{re.escape(prefix)}(\d+)_{re.escape(args.tag)}\.json$")
             else:
-                pattern = os.path.join(ROOT, "results", f"{prefix}*.json")
+                pattern = os.path.join(results_abs, f"{prefix}*.json")
                 rx = re.compile(rf"^{re.escape(prefix)}(\d+)\.json$")
             for abs_path in sorted(glob.glob(pattern)):
                 m = rx.match(os.path.basename(abs_path))
@@ -803,6 +821,7 @@ def main() -> None:
                     "--batch", str(args.batch), "--seq", str(args.seq),
                     "--lr", str(args.lr), "--vocab", str(args.vocab),
                     "--d-ff", str(d_ff), "--tag", tag,
+                    "--out-dir", RESULTS_REL,
                 ] + backend_flags(ffn, kw)
                 print(f"\n>>> [{regime}] {ffn} seed={seed} (d_ff={d_ff})",
                       flush=True)

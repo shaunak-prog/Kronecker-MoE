@@ -2,9 +2,10 @@
 
 End-to-end engineering plan for the architecture, written so every phase is
 checkable: each entry lists **what it is, why it matters, the files that
-implement it, acceptance criteria, and where it can run**. Phases 0–3 and the
-R-line are **done and verified on a 2019 laptop CPU**; everything beyond needs
-a CUDA box (free Colab T4 suffices for most).
+implement it, acceptance criteria, and where it can run**. Phases 0–4 and the
+R-line are **done and verified on CPU** (the locked Phase-4 sweep includes 4
+CUDA runs, disclosed in the analysis); everything beyond needs a CUDA box
+(free Colab T4 suffices for most).
 
 ```
 Legend: ✅ done & tested here | 🔜 harness ready, needs compute | 📋 designed, not built
@@ -14,14 +15,15 @@ Legend: ✅ done & tested here | 🔜 harness ready, needs compute | 📋 design
 |---|---|---|
 | 0 | Repo, packaging, CPU-only CI | ✅ |
 | 1 | Math proof: identity, gradients, memory | ✅ `verify_math.py` |
-| 2 | Core 2-factor layer: banks, router, init, SwiGLU | ✅ `kronecker/layer.py`, 72 tests |
+| 2 | Core 2-factor layer: banks, router, init, SwiGLU | ✅ `kronecker/layer.py`, 109 tests |
 | 3 | Trainability gates + benchmark tables | ✅ `train_toy.py`, `bench.py` |
-| R | Extension lineages V1 (flat 3-factor) & V2 (hierarchical) | ✅ implemented + tested |
-| 4 | Mini-LM loss-per-param study | 🔜 runs here overnight / Colab |
+| R | Extension lineages V1 (flat 3-factor), V2 (hierarchical), V3 (calibrated asymmetric init) + low-rank iso-storage control | ✅ implemented + tested; V3 pilot in `analysis/research/` |
+| 4 | Mini-LM loss-per-param study (40-run locked sweep + analysis + paper) | ✅ locked results + `analysis/REPORT.md` + `paper/` |
+| 4b | Post-Phase-4 research pilots: iso-total dense controls, V3 calibrated init, low-rank iso-storage control, optimizer knobs | ✅ CPU pilot complete (8 runs, 2k steps, 2 seeds); longer sweeps need compute |
 | 5 | Memory tier v2 (N-gram, outlier S, recursion) | 📋 Colab/CUDA |
 | 6 | Fused Triton kernels + custom backward | 📋 CUDA only |
 | 7 | Post-training (curriculum, SFT/RL) & serving | 📋 cloud |
-| 8 | Publication & community release | 🔄 partial (this repo) |
+| 8 | Publication & community release | 🔄 paper source + posts prepared; submission pending |
 
 ---
 
@@ -89,6 +91,8 @@ Implemented in `kronecker/layer.py` + friends:
 | CORE | Σ_r A⊗B (2 factors) | flat top-k over E | `layer.py` | ✅ proven (phases 1–3) |
 | **V1** | Σ_r A⊗B⊗C (3 factors) | **flat top-k, unchanged** | `layer3.Kronecker3MoEMLP` | ✅ tests + gates |
 | **V2** | A⊗B_i⊗C_{i,j} (3 factors) | **tree**: domain → conditioned specialist | `layer3.HierarchicalKroneckerMoEMLP` | ✅ tests + gates |
+| **V3** | Σ_r A⊗B (2 factors, unchanged) | flat top-k (unchanged) | `layer4.CalibratedKroneckerMoEMLP` | ✅ tests + init diagnostics + pilot |
+| **Control** | dense low-rank `W=UV` (iso-storage) | flat top-k / shared | `baselines.LowRankMoEMLP` | ✅ tests + pilot |
 
 Verified on CPU (FP64 vs nested `torch.kron(A, kron(B, C))`):
 - `kronecker_apply3` identity + gradients: exact (tests/test_math3.py)
@@ -105,35 +109,82 @@ Verified on CPU (FP64 vs nested `torch.kron(A, kron(B, C))`):
 **Remaining in R** (CPU-feasible): rank-allocation sweeps r∈{1,2,4} ×
 factors∈{2,3} iso-param curves (`train_toy --rank`, `--ffn` flags already
 exist); 2-level specialists-per-domain count sweep; top-k_domains>1 (flat
-mix of hierarchy, `--top-k-domains` small flag).
+mix of hierarchy, `--top-k-domains` small flag). V3 closes the *birth-scale*
+issue (below); hierarchy alignment remains open.
 
-## Phase 4 — Mini-LM comparison study 🔜 (the first real science)
+### V3 lineage — calibrated asymmetric init
 
-**Goal:** validation-loss-per-parameter and per-active-parameter curves at
-equal VRAM: kronecker(2f) vs kronecker3 vs kronecker-hier vs dense-MoE vs
-dense, TinyStories word-level.
+Diagnostic (`diagnose_slow_learning.py`, `results/diagnostics/slow_learning_init.json`)
+measured the old asymmetric recipe's effective product at **1.0% (r2) / 1.8%
+(r6)** of PyTorch dense-default RMS, with step-0 bank gradients ≈ 0. V3 keeps
+CORE's algebra/routing and sets `A ~ N(0,1/√n1)`,
+`B ~ N(0,1/√(3·r·n2))`, matching dense entry variance while remaining
+asymmetric; measured RMS ratio **1.007 / 0.999** and healthy bank gradients.
+Implemented in `kronecker/init.py` + `kronecker/layer4.py`; tests in
+`tests/test_layer4_init.py`. The locked 40-run sweep is frozen and still uses
+the old init; V3 is evaluated with separate tags/presets in
+`research_sweep.py` → `results/research/`.
 
-Harness exists: `train_lm.py --ffn <backend> --data tinystories --steps N`
-(verified: 16 MB TinyStories head, ppl 3015→295 in 150 CPU steps; results →
-`results/lm_*.json`). Matched two-regime, multi-seed driver:
-`sweep_lm.py --data tinystories --steps 5000` (5 backends × 2 regimes ×
-seeds {0,1,2,3}; protocol 2 = deterministic eval, jitter off, fixed 128-window
-validation subset, paired batch stream per seed; `--resume` skips valid
-results and rejects stale protocols/configs). On Colab, mount Drive at
-`/content/drive` and `sweep_lm.py --backup-dir auto` (default) mirrors every
-run + summary JSON to `/content/drive/MyDrive/kron_moe_results` atomically and
-`--resume` restores missing results on a fresh runtime (plain local folders
-are never mistaken for a mounted Drive; `--backup-dir none` disables).
+## Phase 4 — Mini-LM comparison study ✅ (locked 40-run sweep)
 
-Acceptance criteria:
-- ≥5k steps × 5 backends on a T4/L4 (Colab) or this Mac overnight at 10× smaller step count
-- equal **total** params AND equal **active** FLOPs comparisons, reported separately
-- verdict gate: compression wins only if the loss gap at equal *VRAM* is small
-  (target: <0.5 ppl vs dense-MoE at 50–100× smaller FFN footprint); if it
-  loses, we say so — that IS the finding
+**Delivered:** `train_lm.py --ffn <backend> --data tinystories --steps N`;
+matched two-regime, multi-seed driver `sweep_lm.py --data tinystories --steps
+5000 --resume` (5 backends × 2 regimes × seeds {0,1,2,3} = 40 protocol-2 JSONs
+in `results/kron_moe_results/`). Protocol 2 = deterministic eval, jitter off,
+fixed 128-window validation subset, paired batch stream per seed; `--resume`
+verifies full config and rejects stale protocols/configs; Colab Drive
+auto-mirror/restore; seed-major run order; atomic JSON; mixed-device warning.
+Analysis: `analyze_results.py` → `analysis/REPORT.md`, JSON/CSV tables, and
+`paper/figures/`; diagnostics via `diagnose_slow_learning.py`; lineage/init
+figures via `make_diagnostic_figures.py`.
 
-Also here: bank-cosine-similarity specialization telemetry over training
-(`layer.telemetry` extended with slice-similarity sampling — small CPU task).
+**Measured outcome — paper: *Kronecker-Factorized Mixture-of-Experts at
+Matched Parameter and Compute Budgets: Memory Efficiency without a Compute
+Advantage*:**
+
+- Equal total (~632K): Kronecker 2f **27.17 ± 0.19** vs dense 27.25 ± 0.18
+  (paired Δ −0.082 ± 0.352, 2/4 seeds; statistically weak), Kron3 27.25 ± 0.33,
+  dense-MoE 27.99 ± 0.29 (compute-starved d_ff=8), hier 29.53 ± 0.43.
+- Equal active (~271K MACs): dense-MoE **22.16 ± 0.25** < dense **23.87 ± 0.14**
+  < Kron **25.46 ± 0.21** (+1.59 vs dense, +3.30 vs dense-MoE, 0/4) < Kron3
+  26.74 ± 0.16 < hier 29.53 ± 0.18. Same seed ordering on all 4 seeds.
+- Memory/quality Pareto: Kronecker non-dominated at low storage; dense/dense-MoE
+  continue the frontier at much higher storage. No dead experts final; all
+  runs underfit (last-1k gains 0.48–0.59 ppl); CPU-only timing ~2.9× slower
+  than dense; 4/40 runs CUDA (accuracy included, CPU-only timing).
+- Verdict gate: memory-efficient at this scale, but no compute-efficiency
+  advantage; the contract was “if it loses, say so” — reported with mechanisms.
+
+## Phase 4b — Post-Phase-4 research pilots ✅ (CPU pilot complete)
+
+Separate script `research_sweep.py` (own output dir `results/research/`, tags
+prefixed by preset; locked sweep untouched) with presets:
+
+| preset | configs | purpose |
+|---|---|---|
+| `iso_total_724` | dense186, dense_moe23, kronecker_cal_r6, lowrank_r6 | ~724K total: matched dense controls + V3 + exact iso-storage low-rank |
+| `iso_total_632` / `calibrated` / `lowrank` | r2/r6 V3 and/or low-rank | calibration and storage controls at the ~632K point |
+| `optimizer` | kronecker_cal_r6 with bank LR×3, bank WD 0, 10% warmup | optimizer-knob pilot |
+
+Implemented: `kronecker-cal` and `lowrank-moe` backends in `train_lm.py`;
+`--weight-decay`, `--bank-lr-mult`, `--bank-wd`, `--warmup-frac`, `--out-dir`;
+active-MAC/backend-flag support in `sweep_lm.py`; `diagnose_slow_learning.py`;
+`analyze_research.py` → `analysis/research/REPORT.md`, tables, and
+`analysis/research/research_pilot.png`. CPU pilot runs are exploratory
+(2,000 steps, 2 seeds where compute allows); full 4-seed 5,000-step sweeps
+need CPU/GPU credits (see `.github/SPONSORSHIP.md`). These pilot artifacts
+and V3 material are deliberately excluded from the paper, which reports only
+the locked 40-run sweep.
+
+**Measured pilot (`iso_total_724`, 2,000 steps, 2 seeds, protocol 2, CPU):**
+calibrated V3 `kronecker_cal_r6` reaches **35.79 ± 0.39** validation ppl,
+versus **36.52 ± 0.45** (`dense186`), **37.86 ± 0.49** (`dense_moe23`), and
+**41.07 ± 0.84** (`lowrank_r6`). V3 beats all three stored-parameter-matched
+controls on both seeds. The locked old-init equal-active Kronecker `r=6` run
+at step 2,000 is 32.87/32.86, so V3 trails by **+2.92 ± 0.39**; that
+cross-budget comparison is not LR-schedule-matched (2,000-step OneCycle vs
+locked 5,000-step OneCycle). Pilot configs are stored-parameter-matched, not
+compute-matched. Validated: 8 research JSONs, 0 errors.
 
 ## Phase 5 — Memory tier v2 📋 (Colab + CPU-RAM hybrid)
 
@@ -183,12 +234,20 @@ kernel spec. Work items:
   via GQA (`transformer.py` attention is a swappable slot)
 - fault tolerance: async checkpoints + spike rollback (generic, any trainer)
 
-## Phase 8 — Publication 🔄
+## Phase 8 — Publication 🔄 (paper source + posts prepared; submission pending)
 
-Done: this repo (runnable math + gates + honest limitations + prior-art
-positioning), CI badge, `ARCHITECTURE.md`. Next: blog post / HN Show / r/LocalLLaMA
-after Phase 4 numbers exist; arXiv only once isoFLOP curves are in (per the
-blueprint's own advice: unbenchmarked architecture posts get ignored).
+Done: runnable math + gates + honest limitations + prior-art positioning, CI
+badge, `ARCHITECTURE.md`, locked 40-run study and `analysis/REPORT.md`,
+diagnostic + Pareto + training/lineage figures, CC-BY-4.0 paper source with
+author-identified arXiv variant (`paper/arxiv.tex`) and anonymized
+double-blind ICLR-style variant (`paper/doubleblind.tex`), reproducibility
+statement/commands, Substack/LinkedIn drafts plus a WhatsApp peer-review note
+in `posts/`, and GitHub-only funding config (`.github/FUNDING.yml`,
+`.github/SPONSORSHIP.md`).
+Pending: user pushes via GitHub Desktop and submits arXiv/conference; author
+identity for the arXiv block and venue choice remain the maintainer's call
+(do not fabricate). Remaining research before a stronger claim: fused Triton
+kernels, longer/isoFLOP runs, and quantized baselines (see paper Limitations).
 
 ---
 

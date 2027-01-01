@@ -1,8 +1,10 @@
 # Architecture Notes
 
 Design of the Kronecker-MoE block, the conventions we chose (and why), and the
-training recipe encoded in this repo. Read the
-[README](README.md) first for what is proven.
+training recipe encoded in this repo. It covers the core 2-factor layer, V1
+flat 3-factor, V2 hierarchical routing, V3 calibrated asymmetric init, and the
+iso-storage low-rank control. Read the [README](README.md) first for what is
+proven.
 
 ## 1. The core identity and the reshape convention
 
@@ -79,12 +81,22 @@ the *other* bank.
 - Both banks at std=0.02 → step-0 gradients ~0.02-scale everywhere; the pair
   escapes slowly (Adam hides this at toy scale; at scale it shows up as
   early-training stalls).
-- **Asymmetric (default)**: `A ~ N(0, 1/√n1)`, `B ~ N(0, 1e-3)` — LoRA-style.
-  Measured effect in `tests/test_layer.py`: ∇B is **13.8×** larger at step 0
-  (deterministic across seeds), while ∇A stays intentionally quiet until B
-  grows. Phase-ordered learning beats paralysis.
-- **Weight decay**: halved vs standard recipes (0.02 default): `λ‖A‖²+λ‖B‖²`
-  over-shrinks the *product*; the notes suggest 0.01–0.05.
+- **Asymmetric (locked sweep / default)**: `A ~ N(0, 1/√n1)`, `B ~ N(0, 1e-3)`
+  — LoRA-style. `tests/test_layer.py` measures ∇B **13.8×** larger at step 0
+  vs symmetric noise. However, Phase-4 diagnostics showed the *effective
+  product* then starts at only **1.0% (r2) / 1.8% (r6)** of dense-default RMS
+  with bank gradients ≈ 0 (`results/diagnostics/slow_learning_init.json`).
+- **Calibrated asymmetric (V3, `init="calibrated"`)**: keeps the asymmetry but
+  removes the arbitrary trailing scale. With `A ~ N(0,1/√n1)` and
+  `B ~ N(0,1/√(3·r·n2))`, `Var(W_ij)=r·σ_A²σ_B²=1/(3·n1·n2)`, exactly
+  PyTorch dense default `1/(3·fan_in)`. Measured effective-RMS ratio to dense:
+  **1.007 (r2) / 0.999 (r6)**; step-0 bank gradient L2 rises to 0.039/0.101
+  (r2) and 0.043/0.147 (r6). The calibrated 3-factor analogue is
+  `A,B ~ N(0,1/√n_i)`, `C ~ N(0,1/√(3·r·n3))`.
+- **Weight decay**: halved vs standard toy recipes (0.02 default; locked LM
+  uses 0.01): `λ‖A‖²+λ‖B‖²` over-shrinks the *product*. `train_lm.py` exposes
+  `--weight-decay`, `--bank-lr-mult`, `--bank-wd`, `--warmup-frac` for
+  post-Phase-4 pilots.
 - Optimizer: AdamW, lr 3e-4–6e-4 at scale (3e-10× more on toy tasks — small
   models tolerate/run faster at 1.5–3e-3), grad clip 1.0 (coupled bilinear
   gradients spike).
@@ -127,7 +139,13 @@ python bench.py --with-train                       # claim 3 (tables)
 python train_peer.py                               # claim 4 (probes)
 python train_toy.py --ffn kronecker3               # V1 overfit gate
 python train_toy.py --ffn kronecker-hier --task domainfacts   # V2 gate
-python train_lm.py --ffn kronecker --data tinystories --steps 4000   # overnight
+python train_toy.py --ffn kronecker-cal            # V3 calibrated init gate
+python train_toy.py --ffn lowrank-moe              # iso-storage control gate
+python diagnose_slow_learning.py --out results/diagnostics/slow_learning_init.json
+python analyze_results.py                          # locked report + paper figures
+python make_diagnostic_figures.py                  # paper figures + repo diagnostics
+python research_sweep.py --preset iso_total_724 --seeds 0,1 --steps 2000 --resume
+python analyze_research.py                         # pilot report/figures (not paper)
 ```
 
 ## 9. Three-factor Kronecker (V1): the multilinear operator
@@ -217,3 +235,46 @@ questions — see ROADMAP phase R.
 - Use **V2** when the goal is expert *count* per byte (routing economics,
   domain-conditioned capacity) — e.g., the edge-deployment pitch — and treat
   semantic alignment as a research target, never a claim.
+- Use **V3** whenever training from scratch under a standard dense-scale
+  initialization assumption: it keeps CORE's algebra/routing/params and fixes
+  only the birth-scale gap (dense-variance-matched asymmetric init). The
+  locked sweep predates V3 and intentionally stays frozen.
+- Use the **low-rank MoE control** (`LowRankMoEMLP`, `rank` = same rank) to
+  separate "Kronecker algebra" from "any iso-storage low-rank factorization":
+  at `(d_model=128, d_ff=352)` it matches stored FFN params exactly for the
+  same `(n_experts, rank, r_shared)`, touches the same 18,720 factor entries
+  per token at r=6/top-2 but uses ~13.9× fewer active MACs.
+
+## 12. Phase-4 measurement notes and initialization diagnostics
+
+- Paper: *Kronecker-Factorized Mixture-of-Experts at Matched Parameter and
+  Compute Budgets: Memory Efficiency without a Compute Advantage*
+  (`paper/`). Locked study: `results/kron_moe_results/` (40 protocol-2
+  JSONs), report in `analysis/REPORT.md`, paper figures in `paper/figures/`.
+  At equal total params Kronecker has a marginally lower mean ppl than dense
+  (−0.08 ppl, 2/4 seeds, paired SE ≈0.18; statistically weak) and sits on the
+  low-storage memory/quality frontier. At equal active MACs the order is
+  dense-MoE < dense < Kronecker < Kron3 < Hier on every seed (Kronecker
+  +1.59 vs dense, +3.30 vs dense-MoE).
+- Contributions to the equal-active deficit: capacity asymmetry (3.8× fewer
+  FFN params than dense, 15.1× fewer than dense-MoE; 14.4× fewer active weight
+  entries touched), old init birth scale (~50–100× too small), shared optimizer
+  recipe, tiny unfused GEMMs (~2.9× slower on CPU), and an underfit horizon
+  (39/40 runs still improving at 5k; last-1k gain 0.48–0.59 ppl).
+- Routing health: no dead experts in final eval; flat entropy 0.40–0.52 of
+  log 8, V1 ~1.0, V2 coarse ~1.38 of log 4 (near-uniform over domains) with
+  higher dual aux loss.
+- Device hygiene: 4 of 40 original runs used CUDA; validation numbers are
+  deterministic/protocol-matched and included, CPU-only timing uses the other
+  runs, and artifacts record device class only (not CPU model).
+- V3 step-0 diagnostics (`results/diagnostics/slow_learning_init.json`):
+  old asymmetric effective RMS ratio to dense = 0.010 (r2), 0.018 (r6), bank
+  grads ≈0; calibrated = 1.007 / 0.999 with bank grads A 0.039/0.043, B
+  0.101/0.147.
+- Research sweep separation: `research_sweep.py` uses its own tags and
+  `results/research/`; `analyze_research.py` validates/aggregates them,
+  comparing with locked checkpoints at the same optimizer-step boundary.
+  Pilot reports/figures live in `analysis/research/` (including the
+  V3/control diagnostic `init_diagnostics.png`); they are intentionally not
+  part of the paper. Never mix pilot JSONs into the locked analysis or
+  overwrite Phase-4 results.

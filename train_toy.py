@@ -36,17 +36,21 @@ def build_args() -> argparse.Namespace:
     p.add_argument("--task", choices=["overfit", "facts", "domainfacts", "both"],
                    default="both")
     p.add_argument("--ffn", choices=["kronecker", "kronecker3", "kronecker-hier",
+                                     "kronecker-cal", "lowrank-moe",
                                      "dense-moe", "dense"], default="kronecker",
                    help="kronecker = CORE 2-factor; kronecker3 = V1 flat "
                         "3-factor; kronecker-hier = V2 A(base)/B(domain)/"
-                        "C(specialist) tree routing")
+                        "C(specialist) tree routing; kronecker-cal = V3 "
+                        "calibrated asymmetric init; lowrank-moe = iso-storage "
+                        "low-rank dense control")
     p.add_argument("--steps", type=int, default=600)
     p.add_argument("--fact-steps", type=int, default=800)
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--weight-decay", type=float, default=0.02)
     p.add_argument("--clip", type=float, default=1.0)
     p.add_argument("--aux-alpha", type=float, default=0.01)
-    p.add_argument("--init", choices=["asymmetric", "symmetric", "kaiming"],
+    p.add_argument("--init", choices=["asymmetric", "symmetric", "kaiming",
+                                      "calibrated"],
                    default="asymmetric")
     p.add_argument("--rank", type=int, default=2)
     p.add_argument("--experts", type=int, default=8)
@@ -79,6 +83,14 @@ def make_model(args, vocab: int) -> MiniLM:
                           r_base=max(1, args.shared_ranks),
                           top_k_specialists=args.top_k,
                           init=args.init, jitter=0.1)
+    elif args.ffn == "kronecker-cal":   # V3: calibrated asymmetric init
+        ffn_kwargs = dict(n_experts=args.experts, rank=args.rank,
+                          r_shared=args.shared_ranks, top_k=args.top_k,
+                          jitter=0.1)
+    elif args.ffn == "lowrank-moe":
+        ffn_kwargs = dict(n_experts=args.experts, top_k=args.top_k,
+                          rank=args.rank, r_shared=args.shared_ranks,
+                          jitter=0.1)
     elif args.ffn == "dense-moe":
         ffn_kwargs = dict(n_experts=args.experts, top_k=args.top_k, jitter=0.1)
     else:

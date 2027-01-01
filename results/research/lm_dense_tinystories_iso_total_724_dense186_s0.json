@@ -1,0 +1,116 @@
+{
+ "protocol": 2,
+ "ffn": "dense",
+ "data": "tinystories",
+ "total_params": 724096,
+ "ffn_params": 142848,
+ "steps": 2000,
+ "secs": 139.9981423750287,
+ "curve": [
+  {
+   "step": 0,
+   "train_ce": 8.03313159942627,
+   "val_ce": 8.017416954040527,
+   "val_ppl": 3033.331968951517,
+   "telemetry": {}
+  },
+  {
+   "step": 200,
+   "train_ce": 4.940086364746094,
+   "val_ce": 5.019320964813232,
+   "val_ppl": 151.3085250902296,
+   "telemetry": {}
+  },
+  {
+   "step": 400,
+   "train_ce": 4.412367343902588,
+   "val_ce": 4.398826599121094,
+   "val_ppl": 81.35535019577652,
+   "telemetry": {}
+  },
+  {
+   "step": 600,
+   "train_ce": 3.9199459552764893,
+   "val_ce": 4.1249003410339355,
+   "val_ppl": 61.86164387568786,
+   "telemetry": {}
+  },
+  {
+   "step": 800,
+   "train_ce": 4.137283802032471,
+   "val_ce": 3.960693836212158,
+   "val_ppl": 52.493735371062584,
+   "telemetry": {}
+  },
+  {
+   "step": 1000,
+   "train_ce": 3.623582601547241,
+   "val_ce": 3.826030969619751,
+   "val_ppl": 45.88007695727624,
+   "telemetry": {}
+  },
+  {
+   "step": 1200,
+   "train_ce": 3.916062116622925,
+   "val_ce": 3.725086212158203,
+   "val_ppl": 41.47480822343168,
+   "telemetry": {}
+  },
+  {
+   "step": 1400,
+   "train_ce": 3.6296768188476562,
+   "val_ce": 3.6576626300811768,
+   "val_ppl": 38.77061561039104,
+   "telemetry": {}
+  },
+  {
+   "step": 1600,
+   "train_ce": 3.5172271728515625,
+   "val_ce": 3.6133861541748047,
+   "val_ppl": 37.09143773541795,
+   "telemetry": {}
+  },
+  {
+   "step": 1800,
+   "train_ce": 3.4286718368530273,
+   "val_ce": 3.592038154602051,
+   "val_ppl": 36.30800188575297,
+   "telemetry": {}
+  },
+  {
+   "step": 1999,
+   "train_ce": 3.2854981422424316,
+   "val_ce": 3.5892133712768555,
+   "val_ppl": 36.20558436920394,
+   "telemetry": {}
+  }
+ ],
+ "final_val_ce": 3.5892133712768555,
+ "final_val_ppl": 36.20558436920394,
+ "seed": 0,
+ "device": "cpu",
+ "config": {
+  "d_model": 128,
+  "d_ff": 186,
+  "layers": 2,
+  "heads": 4,
+  "batch": 16,
+  "seq": 64,
+  "lr": 0.0015,
+  "eval_every": 200,
+  "weight_decay": 0.01,
+  "grad_clip": 1.0,
+  "bank_lr_mult": 1.0,
+  "bank_wd": null,
+  "warmup_frac": 0.05,
+  "aux_alpha": 0.01,
+  "vocab_cap": 3000,
+  "vocab_size": 3000,
+  "n_train_windows": 45831,
+  "n_val_windows": 5092,
+  "val_eval_windows": 128,
+  "val_subset_seed": 12345,
+  "eval_jitter": false,
+  "ffn_kwargs": {}
+ }
+}

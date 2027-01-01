@@ -1,0 +1,11 @@
+regime,ffn,final_aux_loss_mean,final_routing_entropy_mean,final_routing_entropy_max,final_entropy_frac_mean,final_dead_experts_total_max,final_dead_experts_total_mean,all_curve_dead_experts_total_max,final_min_expert_load_mean,final_max_expert_load_mean
+equal_total,kronecker,2.036757,0.403598625,2.079442,0.19408986882057788,0,0.0,1,1592.0,2820.25
+equal_total,kronecker3,2.04049625,1.0058634999999998,2.079442,0.48371798780634423,0,0.0,0,0.0,0.0
+equal_total,kronecker-hier,3.03352925,1.383016125,1.386294,0.9976355123804908,0,0.0,11,0.0,0.0
+equal_total,dense-moe,2.0152375,0.520326375,2.079442,0.2502240384680121,0,0.0,0,1662.5,2553.5
+equal_total,dense,0.0,0.0,0.0,0.0,0,0.0,0,0.0,0.0
+equal_active,kronecker,2.03136075,0.45486737499999996,2.079442,0.2187449205123298,0,0.0,0,1561.25,2818.25
+equal_active,kronecker3,2.03141725,1.0478993749999999,2.079442,0.5039329661514964,0,0.0,1,0.0,0.0
+equal_active,kronecker-hier,5.071241875,1.384000375,1.386294,0.9983454988624347,0,0.0,5,0.0,0.0
+equal_active,dense-moe,2.027000375,0.515126375,2.079442,0.24772336761496597,0,0.0,0,1574.0,2616.5
+equal_active,dense,0.0,0.0,0.0,0.0,0,0.0,0,0.0,0.0

@@ -12,6 +12,8 @@ Backends (--ffn):
   kronecker        2-factor Kronecker-MoE (CORE)
   kronecker3       flat 3-factor Kronecker-MoE (V1)
   kronecker-hier   hierarchical 3-factor Kronecker-MoE (V2)
+  kronecker-cal    2-factor + calibrated asymmetric init (V3)
+  lowrank-moe      iso-storage low-rank dense-expert MoE control
   dense-moe        dense-expert MoE baseline (Mixtral-style)
   dense            dense SwiGLU FFN reference
 
@@ -59,7 +61,8 @@ SYN_SENTENCES = [
     "the train whistle blew twice before it left the station",
 ]
 
-FFN_CHOICES = ["kronecker", "kronecker3", "kronecker-hier", "dense-moe", "dense"]
+FFN_CHOICES = ["kronecker", "kronecker3", "kronecker-hier", "kronecker-cal",
+               "lowrank-moe", "dense-moe", "dense"]
 
 # Bump when the eval protocol or result schema changes incompatibly; sweep_lm
 # refuses to resume old-protocol JSONs so runs are never mixed silently.
@@ -167,6 +170,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--top-k-domains", type=int, default=1)
     ap.add_argument("--top-k-specialists", type=int, default=2)
     ap.add_argument("--jitter", type=float, default=0.1)
+    # Optimizer/schedule knobs for research pilots. Defaults reproduce the
+    # locked Phase-4 recipe bit-for-bit (single AdamW group, OneCycle 5%).
+    ap.add_argument("--weight-decay", type=float, default=WEIGHT_DECAY)
+    ap.add_argument("--bank-lr-mult", type=float, default=1.0,
+                    help="LR multiplier for Kronecker banks / low-rank factors")
+    ap.add_argument("--bank-wd", type=float, default=None,
+                    help="weight decay for bank factors (default: --weight-decay)")
+    ap.add_argument("--warmup-frac", type=float, default=0.05,
+                    help="OneCycle pct_start (warmup fraction)")
+    ap.add_argument("--out-dir", type=str, default="results",
+                    help="directory for the result JSON (default: results)")
     ap.add_argument("--tag", type=str, default="",
                     help="optional suffix for the results file, e.g. a regime name")
     ap.add_argument("--dry", action="store_true",
@@ -192,11 +206,23 @@ def ffn_kwargs_from_args(args: argparse.Namespace) -> dict:
         return dict(n_domains=args.n_domains, n_specialists=args.n_specialists,
                     r_base=args.r_base, top_k_domains=args.top_k_domains,
                     top_k_specialists=args.top_k_specialists, jitter=args.jitter)
+    if args.ffn == "kronecker-cal":
+        return dict(n_experts=args.n_experts, rank=args.rank,
+                    r_shared=args.r_shared, top_k=args.top_k, jitter=args.jitter)
+    if args.ffn == "lowrank-moe":
+        return dict(n_experts=args.n_experts, top_k=args.top_k,
+                    rank=args.rank, r_shared=args.r_shared, jitter=args.jitter)
     if args.ffn == "dense-moe":
         return dict(n_experts=args.n_experts, top_k=args.top_k, jitter=args.jitter)
     if args.ffn == "dense":
         return {}
     raise ValueError(f"unknown ffn backend: {args.ffn}")
+
+
+def _is_bank_param(name: str) -> bool:
+    """Bank/factor params for V3 / low-rank parameter-group pilots."""
+    return (".A." in name or ".B." in name or ".C." in name
+            or name.endswith((".U", ".V")))
 
 
 def build_model(args: argparse.Namespace, vocab_size: int) -> MiniLM:
@@ -252,9 +278,33 @@ def main() -> None:
     print(f"ffn={args.ffn}: total {total/1e6:.3f}M params "
           f"(FFN {ffn_params/1e6:.3f}M) seed={args.seed} device={device}")
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=WEIGHT_DECAY)
+    if args.bank_lr_mult == 1.0 and args.bank_wd is None:
+        # Locked Phase-4 path: single parameter group, bit-for-bit identical.
+        opt = torch.optim.AdamW(model.parameters(), lr=args.lr,
+                                weight_decay=args.weight_decay)
+        max_lrs = args.lr
+    else:
+        bank_wd = args.weight_decay if args.bank_wd is None else args.bank_wd
+        bank_params, other_params = [], []
+        for name, p in model.named_parameters():
+            if not p.requires_grad:
+                continue
+            (bank_params if _is_bank_param(name) else other_params).append(p)
+        groups, max_lrs = [], []
+        if bank_params:
+            groups.append({"params": bank_params,
+                           "lr": args.lr * args.bank_lr_mult,
+                           "weight_decay": bank_wd})
+            max_lrs.append(args.lr * args.bank_lr_mult)
+        if other_params:
+            groups.append({"params": other_params, "lr": args.lr,
+                           "weight_decay": args.weight_decay})
+            max_lrs.append(args.lr)
+        opt = torch.optim.AdamW(groups, lr=args.lr,
+                                weight_decay=args.weight_decay)
     sch = torch.optim.lr_scheduler.OneCycleLR(
-        opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
+        opt, max_lr=max_lrs, total_steps=args.steps,
+        pct_start=args.warmup_frac)
     # Own generator for batch sampling: for a given seed every backend sees the
     # exact same batch sequence, independent of how much RNG its init consumed.
     train_gen = torch.Generator().manual_seed(args.seed)
@@ -300,7 +350,10 @@ def main() -> None:
                       "layers": args.layers, "heads": args.heads,
                       "batch": args.batch, "seq": args.seq, "lr": args.lr,
                       "eval_every": args.eval_every,
-                      "weight_decay": WEIGHT_DECAY, "grad_clip": GRAD_CLIP,
+                      "weight_decay": args.weight_decay, "grad_clip": GRAD_CLIP,
+                      "bank_lr_mult": args.bank_lr_mult,
+                      "bank_wd": args.bank_wd,
+                      "warmup_frac": args.warmup_frac,
                       "aux_alpha": AUX_ALPHA, "vocab_cap": args.vocab,
                       "vocab_size": len(vocab_list),
                       "n_train_windows": int(train_set.shape[0]),
@@ -309,9 +362,9 @@ def main() -> None:
                       "val_subset_seed": VAL_SUBSET_SEED,
                       "eval_jitter": False,
                       "ffn_kwargs": ffn_kwargs}}
-    os.makedirs("results", exist_ok=True)
+    os.makedirs(args.out_dir, exist_ok=True)
     suffix = f"_{args.tag}" if args.tag else ""
-    path = f"results/lm_{args.ffn}_{args.data}{suffix}.json"
+    path = os.path.join(args.out_dir, f"lm_{args.ffn}_{args.data}{suffix}.json")
     tmp_path = path + ".tmp"
     with open(tmp_path, "w") as f:
         json.dump(res, f, indent=1, allow_nan=False)

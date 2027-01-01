@@ -5,6 +5,9 @@ MoE FFN can train end-to-end. Swap FFN backends with ``ffn=`` to benchmark:
     "kronecker3"      -> Kronecker3MoEMLP           (V1: flat 3-factor)
     "kronecker-hier"  -> HierarchicalKroneckerMoEMLP (V2: A base, B domain,
                                                       C conditioned specialist)
+    "kronecker-cal"   -> CalibratedKroneckerMoEMLP  (V3: 2-factor + calibrated
+                                                      asymmetric init)
+    "lowrank-moe"     -> LowRankMoEMLP   (iso-storage low-rank dense control)
     "dense-moe"       -> DenseMoEMLP     (Mixtral-style baseline)
     "dense"           -> DenseSwiGLUMLP  (non-MoE reference)
 
@@ -67,6 +70,12 @@ def _make_ffn(kind: str, d_model: int, d_ff: int, ffn_kwargs: Optional[Dict]) ->
     if kind == "kronecker-hier":
         from .layer3 import HierarchicalKroneckerMoEMLP
         return HierarchicalKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "kronecker-cal":
+        from .layer4 import CalibratedKroneckerMoEMLP
+        return CalibratedKroneckerMoEMLP(d_model, d_ff, **kw)
+    if kind == "lowrank-moe":
+        from .baselines import LowRankMoEMLP
+        return LowRankMoEMLP(d_model, d_ff, **kw)
     if kind == "dense-moe":
         from .baselines import DenseMoEMLP
         return DenseMoEMLP(d_model, d_ff, **kw)
