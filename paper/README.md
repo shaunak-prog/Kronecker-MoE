@@ -1,4 +1,4 @@
-# Paper — *Kronecker-Factorized Mixture-of-Experts at Matched Parameter and Compute Budgets: Memory Efficiency without a Compute Advantage*
+# Paper — *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency Under Matched Compute Budgets*
 
 Academic paper for the locked Kronecker-MoE study: **CC-BY-4.0** (see
 [`LICENSE`](LICENSE)). The repository **code** is MIT; the official ICLR

@@ -22,8 +22,8 @@ numerical claim reproducible on a plain CPU.**
 > smaller than dense scale. A separate exploratory pilot tests calibrated V3
 > initialization and an exact iso-storage low-rank control.
 >
-> **Paper:** *Kronecker-Factorized Mixture-of-Experts at Matched Parameter
-> and Compute Budgets: Memory Efficiency without a Compute Advantage*
+> **Paper:** *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency
+> Under Matched Compute Budgets*
 > ([`paper/`](paper/README.md), CC-BY-4.0).
 
 ---
@@ -304,8 +304,7 @@ attribution *is* the argument for compositional keys.
 # Part 4 — Phase 4 TinyStories study: memory efficiency without a compute advantage
 
 This is the locked 40-run study reported in *Kronecker-Factorized
-Mixture-of-Experts at Matched Parameter and Compute Budgets: Memory
-Efficiency without a Compute Advantage*.
+Mixture-of-Experts: Memory Efficiency Under Matched Compute Budgets*.
 
 **Design.** 5 backends × 2 matched regimes × seeds 0–3 × 5,000 steps = 40
 protocol-2 runs. Equal-total configurations are within ±0.4% of 632,256 total

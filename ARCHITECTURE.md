@@ -247,8 +247,8 @@ questions — see ROADMAP phase R.
 
 ## 12. Phase-4 measurement notes and initialization diagnostics
 
-- Paper: *Kronecker-Factorized Mixture-of-Experts at Matched Parameter and
-  Compute Budgets: Memory Efficiency without a Compute Advantage*
+- Paper: *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency
+  Under Matched Compute Budgets*
   (`paper/`). Locked study: `results/kron_moe_results/` (40 protocol-2
   JSONs), report in `analysis/REPORT.md`, paper figures in `paper/figures/`.
   At equal total params Kronecker has a marginally lower mean ppl than dense

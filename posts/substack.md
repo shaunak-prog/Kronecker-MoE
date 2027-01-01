@@ -1,4 +1,4 @@
-# Kronecker-Factorized Mixture-of-Experts at Matched Parameter and Compute Budgets: Memory Efficiency without a Compute Advantage
+# Kronecker-Factorized Mixture-of-Experts: Memory Efficiency Under Matched Compute Budgets
 
 *This post accompanies an open, reproducible paper and codebase:
 <https://github.com/shaunak-prog/Kronecker-MoE>. Every number below is
@@ -14,7 +14,7 @@ Mixture-of-Experts models scale capacity by storing many dense expert
 matrices and routing each token to a few of them. That gives cheap per-token
 compute but expensive *memory*. A Kronecker-factorized expert replaces each
 dense matrix with a rank-`r` sum of Kronecker products, `W = Σ_r A_r ⊗ B_r`,
-and never materializes the full matrix. At our 2-layer benchmark geometry this
+and never materializes the full matrix. At this two-layer benchmark geometry, this
 cuts stored FFN parameters (expert banks plus shared rank, excluding routers)
 by **44×** (**42×** including routers) while keeping exact linear algebra.
 The question is **when total memory or active compute is matched, does this
@@ -26,7 +26,7 @@ systematic equal-active deficit.** The conclusion depends on which resource
 is constrained, and multiple measured factors accompany the equal-compute
 gap.
 
-## What we built
+## What I built
 
 - A from-scratch Kronecker-MoE language-model stack (2-layer MiniLM,
   `d_model=128`, 4 heads, 3,000-token word vocab, TinyStories 16 MB head).
@@ -79,10 +79,10 @@ winner.
 **Pareto frontier.** On the memory/quality plane, Kronecker is non-dominated
 at the low-storage end (629.8K/27.25; 632.3K/27.17; 649.4K/26.74;
 724.4K/25.46), while dense and dense-MoE extend the frontier at much higher
-storage (1.12M/23.87; 2.75M/22.16). That is the case for Kronecker at this scale: a memory
-efficiency play, not a compute efficiency claim.
+storage (1.12M/23.87; 2.75M/22.16). At this scale, the case for Kronecker is memory
+efficiency, not a compute-efficiency win.
 
-## Why does it lose at equal compute? Five measured properties
+## Five measured properties behind the equal-compute gap
 
 1. **Initialization scale.** The original asymmetric init sets
    `A ~ N(0, 1/√n1)`, `B ~ N(0, 1e-3)`. Diagnostic measurements show the
@@ -123,7 +123,7 @@ while remaining asymmetric (`σ_A/σ_B ≈ 3.5` at r=2, `≈ 6` at r=6). Measure
 effective-RMS ratio to dense: **1.007 (r=2) / 0.999 (r=6)**, with healthy
 step-0 bank gradients.
 
-We also added an **exact iso-storage low-rank dense-expert control**
+I also added an **exact iso-storage low-rank dense-expert control**
 (`W = U V` per projection, shared rank) that stores the same
 `(8·r + 1)·1440 + 1024` FFN parameters as Kronecker at the same
 `(n_experts, rank, r_shared)`, plus matched iso-total dense / dense-MoE
@@ -155,6 +155,10 @@ locked 40-run sweep stays frozen; full details and caveats are in
   shapes are balanced divisors and the low-rank match is exact.
 - The pilot uses fewer seeds/steps and is labeled exploratory; it does not
   replace the locked 40-run sweep.
+- **No deployment or systems claims**: CPU/NVMe offloading, external
+  compositional memory for continual updates, multi-GPU communication
+  schemes, cost-per-capacity comparisons, and edge/robotics/sovereign
+  deployments are architectural hypotheses, not results of the locked study.
 
 ## Reproduce it
 

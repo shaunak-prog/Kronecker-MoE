@@ -138,9 +138,8 @@ Analysis: `analyze_results.py` → `analysis/REPORT.md`, JSON/CSV tables, and
 `paper/figures/`; diagnostics via `diagnose_slow_learning.py`; lineage/init
 figures via `make_diagnostic_figures.py`.
 
-**Measured outcome — paper: *Kronecker-Factorized Mixture-of-Experts at
-Matched Parameter and Compute Budgets: Memory Efficiency without a Compute
-Advantage*:**
+**Measured outcome — paper: *Kronecker-Factorized Mixture-of-Experts:
+Memory Efficiency Under Matched Compute Budgets*:**
 
 - Equal total (~632K): Kronecker 2f **27.17 ± 0.19** vs dense 27.25 ± 0.18
   (paired Δ −0.082 ± 0.352, 2/4 seeds; statistically weak), Kron3 27.25 ± 0.33,

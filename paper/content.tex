@@ -582,6 +582,17 @@ The paper evaluates only the locked 40-run study; CPU/NVMe memory
 offloading, external key-value or N-gram tables, quantized weights,
 distributed serving, and edge-device deployment are not evaluated here.
 
+\paragraph{Untested engineering hypotheses.}
+Several broader deployment ideas are outside the locked study and are not
+evidence-backed results of this paper: tiered CPU/NVMe offloading of expert
+banks; external compositional or N-gram memory for continual updates
+without forgetting; local expert replicas in place of multi-GPU all-to-all
+communication; quality-per-cost or quality-per-storage comparisons on
+consumer accelerator budgets; and edge, robotics, or sovereign-hardware
+deployment at matched memory. These are open architectural and engineering
+hypotheses; each would require matched-budget experiments at relevant scale
+and hardware.
+
 \section{Conclusion}
 
 At matched total parameters, a two-factor Kronecker MoE is competitive: it
