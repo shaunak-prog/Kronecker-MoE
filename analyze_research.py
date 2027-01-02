@@ -594,6 +594,9 @@ def _bar_panel(ax, cells, order, title, refs=None):
             ax.axhline(val, color=color, linestyle=style, linewidth=1.1,
                        label=label)
         ax.legend(frameon=False, fontsize=6.4, loc="upper right")
+    top = max([v + s for v, s in zip(vals, sds)] +
+              [r[1] for r in (refs or [])])
+    ax.set_ylim(0, top * (1.38 if refs else 1.12))
 
 
 def make_figures(analysis, fig_dir):

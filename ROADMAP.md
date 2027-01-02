@@ -15,11 +15,11 @@ Legend: ✅ done & tested here | 🔜 harness ready, needs compute | 📋 design
 |---|---|---|
 | 0 | Repo, packaging, CPU-only CI | ✅ |
 | 1 | Math proof: identity, gradients, memory | ✅ `verify_math.py` |
-| 2 | Core 2-factor layer: banks, router, init, SwiGLU | ✅ `kronecker/layer.py`, 109 tests |
+| 2 | Core 2-factor layer: banks, router, init, SwiGLU | ✅ `kronecker/layer.py`, 118 tests |
 | 3 | Trainability gates + benchmark tables | ✅ `train_toy.py`, `bench.py` |
-| R | Extension lineages V1 (flat 3-factor), V2 (hierarchical), V3 (calibrated asymmetric init) + low-rank iso-storage control | ✅ implemented + tested; V3 pilot in `analysis/research/` |
+| R | Extension lineages V1 (flat 3-factor), V2 (hierarchical), V3 (calibrated asymmetric init), V4 architecture variants + low-rank iso-storage control | ✅ implemented + tested; V3/V4 pilots in `analysis/research/` |
 | 4 | Mini-LM loss-per-param study (40-run locked sweep + analysis + paper) | ✅ locked results + `analysis/REPORT.md` + `paper/` |
-| 4b | Post-Phase-4 research pilots: iso-total dense controls, calibrated asymmetric init (V3), low-rank iso-storage control, optimizer knobs | ✅ CPU pilot complete (8 runs, 2k steps, 2 seeds); longer sweeps need compute |
+| 4b | Post-Phase-4 research pilots: iso-total dense controls, calibrated asymmetric init (V3), low-rank iso-storage control, V4 architecture variants | ✅ CPU pilot complete (16 new runs, 2k steps, 2 seeds; 18 validated JSONs); longer sweeps need compute |
 | 5 | Memory tier v2 (N-gram, outlier S, recursion) | 📋 Colab/CUDA |
 | 6 | Fused Triton kernels + custom backward | 📋 CUDA only |
 | 7 | Post-training (curriculum, SFT/RL) & serving | 📋 cloud |
@@ -92,6 +92,7 @@ Implemented in `kronecker/layer.py` + friends:
 | **V1** | Σ_r A⊗B⊗C (3 factors) | **flat top-k, unchanged** | `layer3.Kronecker3MoEMLP` | ✅ tests + gates |
 | **V2** | A⊗B_i⊗C_{i,j} (3 factors) | **tree**: domain → conditioned specialist | `layer3.HierarchicalKroneckerMoEMLP` | ✅ tests + gates |
 | **V3** | Σ_r A⊗B (2 factors, unchanged) | flat top-k (unchanged) | `layer4.CalibratedKroneckerMoEMLP` | ✅ tests + init diagnostics + pilot |
+| **V4** | calibrated 2-factor core + variant path | flat top-k (unchanged) | `variants.py` (Monarch, scale, hybrid, residual) | ✅ tests + 2-seed pilot |
 | **Control** | dense low-rank `W=UV` (iso-storage) | flat top-k / shared | `baselines.LowRankMoEMLP` | ✅ tests + pilot |
 
 Verified on CPU (FP64 vs nested `torch.kron(A, kron(B, C))`):
@@ -126,6 +127,38 @@ tests in `tests/test_layer4_init.py`. The locked 40-run sweep is frozen and
 retains the asymmetric initialization; calibrated asymmetric initialization
 is evaluated with separate tags/presets in `research_sweep.py` →
 `results/research/`.
+
+### V4 lineage — architecture variants
+
+All four variants in `kronecker/variants.py` keep the calibrated asymmetric
+two-factor core, SwiGLU shape, and flat top-k routing, changing one
+architectural piece each: fixed rank-wise Monarch permutations
+(`kronecker-monarch`), three learnable per-projection output scales
+(`kronecker-scale`), an always-on dense SwiGLU shared branch
+(`kronecker-hybrid`), and a per-expert low-rank residual `W_kron + U V`
+(`kronecker-res`). They are separate backends and separate `results/research/`
+tags so the locked sweep and V3 pilot stay frozen. Tests in
+`tests/test_variants.py` cover forward/backward, telemetry, deterministic eval,
+exact parameter and active-MAC accounting, algebra specifics, and MiniLM
+integration.
+
+**Measured 2,000-step, 2-seed architecture pilot (protocol 2, CPU):**
+
+| config | total params | FFN params | active MACs/tok/layer | val ppl (n=2) | Δ vs `kron_cal_r6` |
+|---|---:|---:|---:|---:|---:|
+| `kron_cal_r6` (anchor) | 724,416 | 143,168 | 273,920 | 35.79 ± 0.39 | — |
+| `monarch_r6` | 724,416 | 143,168 | 273,920 | **35.22 ± 0.53** | −0.57 ± 0.14 (2/2) |
+| `scale_r6` | 724,422 | 143,174 | 273,920 | 35.41 ± 0.28 | −0.38 ± 0.68 (1/2) |
+| `hybrid_r5_d30` | 724,416 | 143,168 | 243,456 | 36.51 ± 0.70 | +0.72 ± 1.09 (1/2) |
+| `res_r4_res2` | 724,416 | 143,168 | 195,712 | **35.17 ± 0.85** | −0.62 ± 0.46 (2/2) |
+
+`monarch_r6` and `res_r4_res2` beat the calibrated anchor on both seeds and
+also beat the stored-parameter-matched `dense186` (36.52 ± 0.45) and
+`dense_moe23` (37.86 ± 0.49) pilots on both seeds. `res_r4_res2` reaches the
+best mean with 28.6% fewer active MACs; `monarch_r6` matches anchor active
+MACs but is slower on CPU (~1.77 vs 2.63 steps/s) due to permutation
+gather/scatter. `hybrid_r5_d30` does not improve at this width. These remain
+exploratory (2 seeds, 2,000 steps, CPU-only); no paper claim is made.
 
 ## Phase 4 — Mini-LM comparison study ✅ (locked 40-run sweep)
 
@@ -166,8 +199,10 @@ prefixed by preset; locked sweep untouched) with presets:
 | `iso_total_724` | dense186, dense_moe23, kronecker_cal_r6, lowrank_r6 | ~724K total: matched dense controls + calibrated asymmetric init (V3) + exact iso-storage low-rank |
 | `iso_total_632` / `calibrated` / `lowrank` | r2/r6 calibrated asymmetric and/or low-rank | calibration and storage controls at the ~632K point |
 | `optimizer` | kronecker_cal_r6 with bank LR×3, bank WD 0, 10% warmup | optimizer-knob pilot |
+| `architecture` | `kron_cal_r6`, `monarch_r6`, `scale_r6`, `hybrid_r5_d30`, `res_r4_res2` | V4 architecture variants at the ~724K stored-parameter point |
 
-Implemented: `kronecker-cal` and `lowrank-moe` backends in `train_lm.py`;
+Implemented: `kronecker-cal`, `lowrank-moe`, and the four V4 backends in
+`train_lm.py`/`kronecker/variants.py`;
 `--weight-decay`, `--bank-lr-mult`, `--bank-wd`, `--warmup-frac`, `--out-dir`;
 active-MAC/backend-flag support in `sweep_lm.py`; `diagnose_slow_learning.py`;
 `analyze_research.py` → `analysis/research/REPORT.md`, tables, and
@@ -186,8 +221,16 @@ asymmetric-init equal-active Kronecker `r=6` run at step 2,000 is
 32.87/32.86, so calibrated asymmetric initialization trails by
 **+2.92 ± 0.39**; that cross-budget comparison is not LR-schedule-matched
 (2,000-step OneCycle vs locked 5,000-step OneCycle). Pilot configs are
-stored-parameter-matched, not compute-matched. Validated: 8 research JSONs,
-0 errors.
+stored-parameter-matched, not compute-matched.
+
+**Measured architecture pilot (`architecture`, 2,000 steps, 2 seeds, protocol
+2, CPU):** `res_r4_res2` achieved **35.17 ± 0.85** and `monarch_r6` **35.22 ±
+0.53** versus the calibrated anchor **35.79 ± 0.39**, both winning on both
+seeds and beating `dense186` (36.52 ± 0.45) and `dense_moe23` (37.86 ± 0.49).
+`scale_r6` reached 35.41 ± 0.28 (1/2 seeds) and `hybrid_r5_d30` 36.51 ± 0.70.
+`res_r4_res2` uses 195,712 active MACs versus 273,920 for the anchor; these
+are exploratory 2-seed pilots. Validated across all presets: 18 research
+JSONs, 0 errors.
 
 ## Phase 5 — Memory tier v2 📋 (Colab + CPU-RAM hybrid)
 

@@ -1,18 +1,484 @@
 {
  "protocol": 2,
  "preset": "architecture",
- "goal": "Step-2 architecture variants at the ~724K iso-storage point",
+ "goal": "V4 architecture variants at the ~724K iso-storage point",
  "anchor": "kron_cal_r6",
  "data": "tinystories",
  "steps": 2000,
  "seeds": [
-  0
+  0,
+  1
  ],
  "batch": 16,
  "seq": 64,
  "lr": 0.0015,
  "eval_every": 200,
  "vocab": 3000,
- "cells": {},
+ "cells": {
+  "kron_cal_r6": {
+   "name": "kron_cal_r6",
+   "ffn": "kronecker-cal",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 273920,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 35.78841985205844,
+    "std": 0.3903038870954811,
+    "min": 35.51243332676976,
+    "max": 36.064406377347126,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5775946378707886,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 2.631722847664422
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 0.0,
+    "std": 0.0,
+    "n": 2,
+    "min": 0.0,
+    "max": 0.0
+   },
+   "per_seed": {
+    "0": {
+     "name": "kron_cal_r6",
+     "ffn": "kronecker-cal",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 788.3631908179959,
+     "final_val_ce": 3.569882869720459,
+     "final_val_ppl": 35.51243332676976,
+     "result_path": "results/research/lm_kronecker-cal_tinystories_architecture_kron_cal_r6_s0.json"
+    },
+    "1": {
+     "name": "kron_cal_r6",
+     "ffn": "kronecker-cal",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 733.5293612680398,
+     "final_val_ce": 3.585306406021118,
+     "final_val_ppl": 36.064406377347126,
+     "result_path": "results/research/lm_kronecker-cal_tinystories_architecture_kron_cal_r6_s1.json"
+    }
+   }
+  },
+  "monarch_r6": {
+   "name": "monarch_r6",
+   "ffn": "kronecker-monarch",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 273920,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 35.222024860283774,
+    "std": 0.5288530898902953,
+    "min": 34.84806925417089,
+    "max": 35.59598046639666,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.561615228652954,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 1.7661242471444263
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": -0.5663949917746685,
+    "std": 0.13854920279481422,
+    "n": 2,
+    "min": -0.6643640725988718,
+    "max": -0.46842591095046515
+   },
+   "per_seed": {
+    "0": {
+     "name": "monarch_r6",
+     "ffn": "kronecker-monarch",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 1067.0459854899673,
+     "final_val_ce": 3.550997734069824,
+     "final_val_ppl": 34.84806925417089,
+     "result_path": "results/research/lm_kronecker-monarch_tinystories_architecture_monarch_r6_s0.json"
+    },
+    "1": {
+     "name": "monarch_r6",
+     "ffn": "kronecker-monarch",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 1206.334441429004,
+     "final_val_ce": 3.572232723236084,
+     "final_val_ppl": 35.59598046639666,
+     "result_path": "results/research/lm_kronecker-monarch_tinystories_architecture_monarch_r6_s1.json"
+    }
+   }
+  },
+  "scale_r6": {
+   "name": "scale_r6",
+   "ffn": "kronecker-scale",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 6,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1
+   },
+   "extra": [],
+   "total_params": 724422,
+   "ffn_params": 143174,
+   "active_macs_per_token_layer": 273920,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 35.40811786369632,
+    "std": 0.28487280463532305,
+    "min": 35.20668237176305,
+    "max": 35.609553355629586,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5669249296188354,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 2.4776156364018194
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": -0.3803019883621239,
+    "std": 0.6751766917308041,
+    "n": 2,
+    "min": -0.8577240055840747,
+    "max": 0.09712002885982685
+   },
+   "per_seed": {
+    "0": {
+     "name": "scale_r6",
+     "ffn": "kronecker-scale",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724422,
+     "ffn_params": 143174,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 808.171397306025,
+     "final_val_ce": 3.5726139545440674,
+     "final_val_ppl": 35.609553355629586,
+     "result_path": "results/research/lm_kronecker-scale_tinystories_architecture_scale_r6_s0.json"
+    },
+    "1": {
+     "name": "scale_r6",
+     "ffn": "kronecker-scale",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 6,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1
+     },
+     "extra": [],
+     "total_params": 724422,
+     "ffn_params": 143174,
+     "active_macs_per_token_layer": 273920,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 806.286226850003,
+     "final_val_ce": 3.5612359046936035,
+     "final_val_ppl": 35.20668237176305,
+     "result_path": "results/research/lm_kronecker-scale_tinystories_architecture_scale_r6_s1.json"
+    }
+   }
+  },
+  "hybrid_r5_d30": {
+   "name": "hybrid_r5_d30",
+   "ffn": "kronecker-hybrid",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 5,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1,
+    "dense_shared_ff": 30
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 243456,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 36.505146958282,
+    "std": 0.698200550021628,
+    "min": 36.01144461473353,
+    "max": 36.99884930183047,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5973618030548096,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 3.0444991588920987
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": 0.716727106223555,
+    "std": 1.088504437117109,
+    "n": 2,
+    "min": -0.05296176261359875,
+    "max": 1.4864159750607087
+   },
+   "per_seed": {
+    "0": {
+     "name": "hybrid_r5_d30",
+     "ffn": "kronecker-hybrid",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 5,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1,
+      "dense_shared_ff": 30
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 243456,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 662.2265798120061,
+     "final_val_ce": 3.610886812210083,
+     "final_val_ppl": 36.99884930183047,
+     "result_path": "results/research/lm_kronecker-hybrid_tinystories_architecture_hybrid_r5_d30_s0.json"
+    },
+    "1": {
+     "name": "hybrid_r5_d30",
+     "ffn": "kronecker-hybrid",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 5,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1,
+      "dense_shared_ff": 30
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 243456,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 651.7027115720557,
+     "final_val_ce": 3.583836793899536,
+     "final_val_ppl": 36.01144461473353,
+     "result_path": "results/research/lm_kronecker-hybrid_tinystories_architecture_hybrid_r5_d30_s1.json"
+    }
+   }
+  },
+  "res_r4_res2": {
+   "name": "res_r4_res2",
+   "ffn": "kronecker-res",
+   "d_ff": 352,
+   "ffn_kwargs": {
+    "n_experts": 8,
+    "rank": 4,
+    "r_shared": 1,
+    "top_k": 2,
+    "jitter": 0.1,
+    "res_rank": 2,
+    "res_init_scale": 0.1
+   },
+   "extra": [],
+   "total_params": 724416,
+   "ffn_params": 143168,
+   "active_macs_per_token_layer": 195712,
+   "seeds": [
+    0,
+    1
+   ],
+   "n_seeds": 2,
+   "devices": [
+    "cpu"
+   ],
+   "final_val_ppl": {
+    "mean": 35.166925638097766,
+    "std": 0.8474138333632595,
+    "min": 34.56771357005532,
+    "max": 35.76613770614021,
+    "n": 2
+   },
+   "final_val_ce": {
+    "mean": 3.5599608421325684,
+    "n": 2
+   },
+   "steps_per_s": {
+    "mean": 3.0262772794810546
+   },
+   "delta_ppl_vs_anchor": {
+    "mean": -0.6214942139606769,
+    "std": 0.4571099462677784,
+    "n": 2,
+    "min": -0.9447197567144414,
+    "max": -0.2982686712069125
+   },
+   "per_seed": {
+    "0": {
+     "name": "res_r4_res2",
+     "ffn": "kronecker-res",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 4,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1,
+      "res_rank": 2,
+      "res_init_scale": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 195712,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 704.2147632710403,
+     "final_val_ce": 3.5429201126098633,
+     "final_val_ppl": 34.56771357005532,
+     "result_path": "results/research/lm_kronecker-res_tinystories_architecture_res_r4_res2_s0.json"
+    },
+    "1": {
+     "name": "res_r4_res2",
+     "ffn": "kronecker-res",
+     "d_ff": 352,
+     "ffn_kwargs": {
+      "n_experts": 8,
+      "rank": 4,
+      "r_shared": 1,
+      "top_k": 2,
+      "jitter": 0.1,
+      "res_rank": 2,
+      "res_init_scale": 0.1
+     },
+     "extra": [],
+     "total_params": 724416,
+     "ffn_params": 143168,
+     "active_macs_per_token_layer": 195712,
+     "steps": 2000,
+     "device": "cpu",
+     "secs": 622.5657958239317,
+     "final_val_ce": 3.5770015716552734,
+     "final_val_ppl": 35.76613770614021,
+     "result_path": "results/research/lm_kronecker-res_tinystories_architecture_res_r4_res2_s1.json"
+    }
+   }
+  }
+ },
  "failures": []
 }

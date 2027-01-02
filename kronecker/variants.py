@@ -1,4 +1,4 @@
-"""Step-2 architectural variants over the calibrated two-factor Kronecker core.
+"""V4 architectural variants over the calibrated two-factor Kronecker core.
 
 All classes here keep the same SwiGLU FFN shape, MoE routing, and calibrated
 asymmetric initialization as ``layer4.CalibratedKroneckerMoEMLP``.  They are

@@ -191,7 +191,7 @@ PRESETS = {
         ],
     },
     "architecture": {
-        "goal": "Step-2 architecture variants at the ~724K iso-storage point",
+        "goal": "V4 architecture variants at the ~724K iso-storage point",
         "anchor": "kron_cal_r6",
         "configs": [
             _cfg("kron_cal_r6", "kronecker-cal", 352, dict(_KW, rank=6)),

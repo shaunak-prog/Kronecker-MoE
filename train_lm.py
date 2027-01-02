@@ -176,7 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--top-k-domains", type=int, default=1)
     ap.add_argument("--top-k-specialists", type=int, default=2)
     ap.add_argument("--jitter", type=float, default=0.1)
-    # Step-2 architectural variant knobs (ignored by other backends).
+    # V4 architectural variant knobs (ignored by other backends).
     ap.add_argument("--dense-shared-ff", type=int, default=0,
                     help="hybrid branch hidden width for kronecker-hybrid")
     ap.add_argument("--res-rank", type=int, default=0,

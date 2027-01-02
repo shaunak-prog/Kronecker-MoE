@@ -2,8 +2,8 @@
 
 **Mixture-of-Experts whose experts are Kronecker-factorized parameter banks,
 trained from scratch — with a frozen 40-run TinyStories study, calibrated
-asymmetric initialization (V3), iso-storage low-rank controls, and every
-numerical claim reproducible on a plain CPU.**
+asymmetric initialization (V3), four V4 architecture variants, iso-storage
+low-rank controls, and every numerical claim reproducible on a plain CPU.**
 
 ![Kronecker-MoE forward pass: zero materialization](assets/architecture_forward.png)
 
@@ -20,7 +20,9 @@ numerical claim reproducible on a plain CPU.**
 > seed. Several measured properties accompany the equal-compute deficit,
 > including the asymmetric initialization being born ~50–100× smaller than
 > dense scale. A separate exploratory pilot tests calibrated asymmetric
-> initialization and an exact iso-storage low-rank control.
+> initialization, an exact iso-storage low-rank control, and four V4
+> architecture variants (low-rank residual, Monarch permutations, output
+> scales, dense shared branch).
 >
 > **Paper:** *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency
 > Under Matched Compute Budgets*
@@ -197,7 +199,7 @@ Trainability **parity** at 300 steps on the overfit task:
 
 ---
 
-# Part 2 — Extension lineages: 3-factor and calibrated asymmetric init
+# Part 2 — Extension lineages: 3-factor, calibrated asymmetric init, and V4 variants
 
 All extensions use the same algebra or routing family; the repo keeps them
 strictly separate:
@@ -208,6 +210,7 @@ strictly separate:
 | **V1 — flat 3-factor** | `Σ_r A⊗B⊗C` | flat top-k over E *(unchanged)* | asymmetric triple | implemented + tested |
 | **V2 — hierarchical** | `A⊗B_i⊗C_{i,j}` | **tree**: domain, then conditioned specialist | asymmetric triple | implemented + tested |
 | **V3 — calibrated asymmetric init** | `Σ_r A⊗B` *(unchanged)* | flat top-k over E *(unchanged)* | **calibrated asymmetric** (dense-variance matched) | implemented + tested; pilot in `analysis/research/` |
+| **V4 — architecture variants** | calibrated 2-factor core + variant path | flat top-k over E *(unchanged)* | calibrated asymmetric | implemented + tested; 2-seed pilot in `analysis/research/` |
 | **Control** | low-rank dense experts `W=UV` | flat top-k / shared | dense-variance matched | iso-storage control |
 
 ## 2.1 V1: `Kronecker3MoEMLP` — the compression ablation
@@ -270,7 +273,36 @@ of ~50–100× too small. `tests/test_layer4_init.py` pins analytic and empirica
 variance matching for 2-factor and 3-factor calibrated-asymmetric variants; the
 locked 40-run sweep is unchanged and uses the asymmetric initialization.
 
-## 2.4 How to run all lineages
+## 2.4 V4: architecture variants over the calibrated asymmetric core
+
+Four separate backends in [`kronecker/variants.py`](kronecker/variants.py)
+keep CORE's two-factor Kronecker algebra, SwiGLU shape, flat top-k routing,
+and calibrated asymmetric initialization, then add one architectural change
+each. They live outside the locked sweep and prior V3 pilot so existing
+results stay frozen.
+
+| config | backend | change | total params | FFN params | active MACs/tok/layer | val ppl (2 seeds) | Δ vs anchor |
+|---|---|---|---:|---:|---:|---:|---:|
+| `kron_cal_r6` | `kronecker-cal` | calibrated asymmetric anchor (`r=6`) | 724,416 | 143,168 | 273,920 | 35.79 ± 0.39 | — |
+| `monarch_r6` | `kronecker-monarch` | fixed rank-wise input/output permutations around each Kronecker slice (zero learned params) | 724,416 | 143,168 | 273,920 | **35.22 ± 0.53** | −0.57 ± 0.14 (2/2 wins) |
+| `scale_r6` | `kronecker-scale` | three learnable per-projection output scalars initialized at 1.0 | 724,422 | 143,174 | 273,920 | 35.41 ± 0.28 | −0.38 ± 0.68 (1/2 wins) |
+| `hybrid_r5_d30` | `kronecker-hybrid` | `r=5` routed banks + dense SwiGLU shared branch (`dense_shared_ff=30`) | 724,416 | 143,168 | 243,456 | 36.51 ± 0.70 | +0.72 ± 1.09 (1/2 wins) |
+| `res_r4_res2` | `kronecker-res` | `r=4` banks + per-expert low-rank residual (`res_rank=2`, `res_init_scale=0.1`) | 724,416 | 143,168 | 195,712 | **35.17 ± 0.85** | −0.62 ± 0.46 (2/2 wins) |
+
+All configs are at the ~724K stored-parameter point. `hybrid_r5_d30` and
+`res_r4_res2` intentionally trade lower active MACs for fewer routed Kronecker
+ranks. In the exploratory 2,000-step, 2-seed CPU pilot (protocol 2):
+`monarch_r6` and `res_r4_res2` beat the calibrated anchor on both seeds and
+also beat the stored-parameter-matched `dense186` (36.52 ± 0.45) and
+`dense_moe23` (37.86 ± 0.49) pilots on both seeds. `res_r4_res2` has the best
+mean at ~29% fewer active MACs than the anchor, while `monarch_r6` matches
+anchor compute but its permutation gathers are slower on CPU (~1.77 vs 2.63
+steps/s). `scale_r6` improves the mean on one of two seeds; `hybrid_r5_d30`
+does not improve at this width. These are short-horizon, two-seed pilots
+excluded from the paper; see
+[`analysis/research/REPORT.md`](analysis/research/REPORT.md).
+
+## 2.5 How to run all lineages
 
 ```bash
 python train_toy.py                                        # CORE 2-factor (default)
@@ -279,6 +311,15 @@ python train_toy.py --ffn kronecker-hier --task domainfacts  # V2 hierarchy
 python train_toy.py --ffn kronecker-cal                    # V3 calibrated asymmetric init
 python train_toy.py --ffn lowrank-moe                      # iso-storage control
 python bench.py --with-train                               # all tables above
+```
+
+V4 variants are trained through `train_lm.py` or the `architecture` research
+preset, for example:
+
+```bash
+python train_lm.py --ffn kronecker-res --data tinystories --steps 2000 \
+  --d-ff 352 --n-experts 8 --rank 4 --r-shared 1 --top-k 2 --res-rank 2 --res-init-scale 0.1
+python research_sweep.py --preset architecture --seeds 0,1 --steps 2000 --resume
 ```
 
 ---
@@ -395,9 +436,12 @@ real work. Both outcomes are reported as measured.
 
 Other presets: `calibrated` (calibrated asymmetric r=2/r=6), `iso_total_632`
 (r=2 controls), `lowrank` (r=2/r=6 controls), `optimizer` (calibrated
-asymmetric r=6 with bank LR ×3, bank weight decay 0, 10% warmup).
+asymmetric r=6 with bank LR ×3, bank weight decay 0, 10% warmup), and
+`architecture` (V4 variants against the `kron_cal_r6` anchor at the ~724K
+stored-parameter point).
 `train_lm.py` also supports `--weight-decay`,
-`--bank-lr-mult`, `--bank-wd`, `--warmup-frac`, and `--out-dir`.
+`--bank-lr-mult`, `--bank-wd`, `--warmup-frac`, `--dense-shared-ff`,
+`--res-rank`, `--res-init-scale`, and `--out-dir`.
 
 ### Measured pilot status
 
@@ -413,8 +457,21 @@ calibrated asymmetric initialization trails by **+2.92 ± 0.39**; that
 comparison is not
 LR-schedule-matched (2,000-step OneCycle versus locked 5,000-step OneCycle),
 so it is indicative only. The pilot is stored-parameter-matched, not
-compute-matched. Full details and caveats:
-[`analysis/research/REPORT.md`](analysis/research/REPORT.md).
+compute-matched.
+
+**Measured 2,000-step architecture pilot (~724K total parameters, 2 seeds,
+CPU, protocol 2):** against the calibrated asymmetric `r=6` anchor
+(**35.79 ± 0.39**), per-expert low-rank residual `res_r4_res2` reaches
+**35.17 ± 0.85** with 28.6% fewer active MACs (195,712 vs 273,920) and rank-wise
+Monarch permutations `monarch_r6` reach **35.22 ± 0.53** at equal active
+MACs; both beat the anchor on both seeds and also beat stored-parameter-matched
+dense (`dense186`, 36.52 ± 0.45) and dense-MoE (`dense_moe23`, 37.86 ± 0.49).
+Per-projection scales `scale_r6` reach **35.41 ± 0.28** (mean improves, 1/2
+seeds) and the dense-shared hybrid `hybrid_r5_d30` reaches **36.51 ± 0.70**
+(1/2 seeds, worst mean). All architecture results are short-horizon
+exploratory pilots with 2 seeds, excluded from the paper. Full details and
+caveats: [`analysis/research/REPORT.md`](analysis/research/REPORT.md).
+Validated: 18 research JSONs, 0 errors.
 <!-- PILOT-SUMMARY:END -->
 
 ![Research pilot](analysis/research/research_pilot.png)
@@ -422,12 +479,18 @@ compute-matched. Full details and caveats:
 *Exploratory iso-total ~724K pilot at 2,000 steps and 2 seeds (generated by
 `python analyze_research.py`; see report for caveats).*
 
+![Research architecture variants](analysis/research/research_architecture.png)
+
+*Exploratory V4 architecture-variant pilot at ~724K stored parameters,
+2,000 steps and 2 seeds (generated by `python analyze_research.py`; see report
+for caveats).*
+
 ---
 
 # Reproducing everything
 
 ```bash
-# math identity, gradients, memory + unit tests (109 tests)
+# math identity, gradients, memory + unit tests (118 tests)
 python verify_math.py
 python -m pytest -q
 
@@ -447,6 +510,7 @@ python make_diagnostic_figures.py
 # post-Phase-4 pilots (separate results directory/tags)
 python research_sweep.py --preset iso_total_724 --seeds 0,1 --steps 2000 --resume
 python research_sweep.py --preset calibrated --only kronecker_cal_r2 --seeds 0,1 --steps 2000 --resume
+python research_sweep.py --preset architecture --seeds 0,1 --steps 2000 --resume
 python analyze_research.py
 ```
 
@@ -518,6 +582,7 @@ kronecker/
   layer3.py       Kronecker3MoEMLP         — V1, flat 3-factor
                   HierarchicalKroneckerMoEMLP — V2, domain→specialist tree
   layer4.py       CalibratedKroneckerMoEMLP — V3, calibrated asymmetric init
+  variants.py     V4 variants: hybrid, residual, Monarch, projection scales
   baselines.py    DenseMoEMLP / DenseSwiGLUMLP / LowRankMoEMLP control
   transformer.py  MiniLM (all seven backends)
   peer.py         product-key memory + compositional hashing
@@ -534,7 +599,7 @@ analysis/research/          generated research REPORT.md, tables, + figures
 paper/                      CC-BY-4.0 LaTeX paper (arXiv + double-blind variants)
 paper/README.md             paper build, upload, and double-blind checklist
 paper/figures/              generated PNG+SVG figures (tracked)
-tests/                      109 checks
+tests/                      118 checks
 experiments/                ablation runner
 colab/                      GPU notebook
 ROADMAP.md                  phases 0–8 with acceptance criteria

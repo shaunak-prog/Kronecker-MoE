@@ -2,9 +2,9 @@
 
 Design of the Kronecker-MoE block, the conventions we chose (and why), and the
 training recipe encoded in this repo. It covers the core 2-factor layer, V1
-flat 3-factor, V2 hierarchical routing, V3 calibrated asymmetric init, and the
-iso-storage low-rank control. Read the [README](README.md) first for what is
-proven.
+flat 3-factor, V2 hierarchical routing, V3 calibrated asymmetric init, V4
+architecture variants, and the iso-storage low-rank control. Read the
+[README](README.md) first for what is proven.
 
 ## 1. The core identity and the reshape convention
 
@@ -145,6 +145,7 @@ python diagnose_slow_learning.py --out results/diagnostics/slow_learning_init.js
 python analyze_results.py                          # locked report + paper figures
 python make_diagnostic_figures.py                  # paper figures + repo diagnostics
 python research_sweep.py --preset iso_total_724 --seeds 0,1 --steps 2000 --resume
+python research_sweep.py --preset architecture --seeds 0,1 --steps 2000 --resume
 python analyze_research.py                         # pilot report/figures (not paper)
 ```
 
@@ -246,8 +247,50 @@ questions — see ROADMAP phase R.
   at `(d_model=128, d_ff=352)` it matches stored FFN params exactly for the
   same `(n_experts, rank, r_shared)`, touches the same 18,720 factor entries
   per token at r=6/top-2 but uses ~13.9× fewer active MACs.
+- Use **V4 variants** (`kronecker/variants.py`) as exploratory architecture
+  knobs over the calibrated asymmetric core: per-expert low-rank residual
+  (`kronecker-res`) trades routed rank for a lower-MAC dense-ish correction and
+  led the 2-seed pilot at the ~724K point; Monarch permutations
+  (`kronecker-monarch`) improve quality at equal active MACs but add index
+  gather/scatter overhead; per-projection scales (`kronecker-scale`) are a
+  cheap conditioning knob with mixed seed behavior; the dense-shared hybrid
+  (`kronecker-hybrid`) did not help at the tested width. Re-test with more
+  seeds and longer horizons before making claims.
 
-## 12. Phase-4 measurement notes and initialization diagnostics
+## 12. V4 architecture variants
+
+`kronecker/variants.py` implements four separate backends that subclass
+`CalibratedKroneckerMoEMLP`, preserving its two-factor Kronecker algebra,
+SwiGLU shapes, flat top-k routing, and calibrated asymmetric initialization.
+They are deliberately separate from the locked Phase-4 sweep and the V3 pilot;
+each exposes the same telemetry contract and its added parameters are counted
+by standard `sum(p.numel())`.
+
+| backend | class | change | parameter/MAC accounting at benchmark `d_model=128, d_ff=352, E=8, top_k=2` |
+|---|---|---|---|
+| `kronecker-hybrid` | `HybridKroneckerMoEMLP` | `r=5` routed banks plus always-on dense SwiGLU shared branch (`dense_shared_ff=30`) | exact iso-storage with `r=6` anchor (724,416 total; shared branch 11,520 params); active MACs 243,456 |
+| `kronecker-res` | `ResidualKroneckerMoEMLP` | `r=4` routed banks plus per-expert low-rank residual `W = W_kron + U V` (`res_rank=2`, `res_init_scale=0.1`) | exact iso-storage with `r=6` anchor; one residual rank costs one Kronecker rank slice; active MACs 195,712 |
+| `kronecker-monarch` | `MonarchKroneckerMoEMLP` | fixed rank-wise input/output permutations (`scatter_out_r((A_r⊗B_r) gather_in_r(x))`) stored as non-persistent buffers | parameter count and active MAC accounting match anchor; index gather/scatter adds CPU wall-clock overhead |
+| `kronecker-scale` | `ScaledKroneckerMoEMLP` | learnable scalar multiplier per projection (`gate`, `up`, `down`), initialized to 1.0 | anchor + 3 params per block (+6 total for 2 blocks); active MACs match anchor |
+
+Residual orientation is `U: (d_out, res_rank)`, `V: (res_rank, d_in)` so
+`F.linear(F.linear(x, V), U)` matches the low-rank baseline convention. The
+Monarch permutation path is equivalent to plain Kronecker when permutations
+are identities (pinned in `tests/test_variants.py`). All variants pass
+forward/backward gradient, telemetry, deterministic-eval, parameter-profile,
+active-MAC, and MiniLM integration tests.
+
+**Measured 2,000-step, 2-seed pilot (`architecture` preset, protocol 2,
+CPU):** against `kron_cal_r6` (35.79 ± 0.39), `res_r4_res2` reaches **35.17 ±
+0.85** and `monarch_r6` **35.22 ± 0.53**, both winning on both seeds and
+beating the stored-parameter-matched `dense186` (36.52 ± 0.45) and
+`dense_moe23` (37.86 ± 0.49) pilots on both seeds. `scale_r6` reaches 35.41 ±
+0.28 (mean improves by 0.38 but wins 1/2 seeds) and `hybrid_r5_d30` 36.51 ±
+0.70 (mean worse by 0.72, wins 1/2 seeds). These are short-horizon, 2-seed
+exploratory results; the paper
+reports only the locked 40-run study. See `analysis/research/REPORT.md`.
+
+## 13. Phase-4 measurement notes and initialization diagnostics
 
 - Paper: *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency
   Under Matched Compute Budgets*
