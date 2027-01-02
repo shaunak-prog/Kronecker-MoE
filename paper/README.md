@@ -17,8 +17,8 @@ style files in `style/` are redistributed unmodified (see provenance below).
 | `LICENSE` | CC-BY-4.0 for paper text/figures; notes MIT code and unmodified style files |
 
 The paper reports only the locked 40-run TinyStories sweep and the
-initialization diagnostic for the original asymmetric scheme. The
-exploratory V3 / iso-total pilot lives separately in
+asymmetric-initialization diagnostic. The exploratory calibrated asymmetric
+initialization (V3) / iso-total pilot lives separately in
 [`analysis/research/`](../analysis/research/) and is intentionally excluded
 from the paper source and figures.
 
@@ -110,7 +110,8 @@ licensing terms apply; they are not covered by this project's CC-BY-4.0.
   than hand-editing results.
 - The locked 40-run sweep is frozen. Exploratory post-Phase-4 pilots live in
   a separate `results/research/` directory and `analysis/research/` report;
-  none of those results or V3 material appears in the paper.
+  none of those results or calibrated-asymmetric-init material appears in the
+  paper.
 - Mixed-device timing (4/40 runs CUDA, 36 CPU) and missing quantized
   baselines are disclosed in Limitations; no GPU wall-clock or convergence
   claim is made. CPU/NVMe offloading, external memory tables, distributed

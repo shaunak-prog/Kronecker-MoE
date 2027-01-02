@@ -19,7 +19,7 @@ Legend: ✅ done & tested here | 🔜 harness ready, needs compute | 📋 design
 | 3 | Trainability gates + benchmark tables | ✅ `train_toy.py`, `bench.py` |
 | R | Extension lineages V1 (flat 3-factor), V2 (hierarchical), V3 (calibrated asymmetric init) + low-rank iso-storage control | ✅ implemented + tested; V3 pilot in `analysis/research/` |
 | 4 | Mini-LM loss-per-param study (40-run locked sweep + analysis + paper) | ✅ locked results + `analysis/REPORT.md` + `paper/` |
-| 4b | Post-Phase-4 research pilots: iso-total dense controls, V3 calibrated init, low-rank iso-storage control, optimizer knobs | ✅ CPU pilot complete (8 runs, 2k steps, 2 seeds); longer sweeps need compute |
+| 4b | Post-Phase-4 research pilots: iso-total dense controls, calibrated asymmetric init (V3), low-rank iso-storage control, optimizer knobs | ✅ CPU pilot complete (8 runs, 2k steps, 2 seeds); longer sweeps need compute |
 | 5 | Memory tier v2 (N-gram, outlier S, recursion) | 📋 Colab/CUDA |
 | 6 | Fused Triton kernels + custom backward | 📋 CUDA only |
 | 7 | Post-training (curriculum, SFT/RL) & serving | 📋 cloud |
@@ -109,21 +109,23 @@ Verified on CPU (FP64 vs nested `torch.kron(A, kron(B, C))`):
 **Remaining in R** (CPU-feasible): rank-allocation sweeps r∈{1,2,4} ×
 factors∈{2,3} iso-param curves (`train_toy --rank`, `--ffn` flags already
 exist); 2-level specialists-per-domain count sweep; top-k_domains>1 (flat
-mix of hierarchy, `--top-k-domains` small flag). V3 closes the *birth-scale*
-issue (below); hierarchy alignment remains open.
+mix of hierarchy, `--top-k-domains` small flag). Calibrated asymmetric
+initialization (V3) closes the *birth-scale* issue (below); hierarchy
+alignment remains open.
 
-### V3 lineage — calibrated asymmetric init
+### V3 lineage — calibrated asymmetric initialization
 
 Diagnostic (`diagnose_slow_learning.py`, `results/diagnostics/slow_learning_init.json`)
-measured the old asymmetric recipe's effective product at **1.0% (r2) / 1.8%
-(r6)** of PyTorch dense-default RMS, with step-0 bank gradients ≈ 0. V3 keeps
-CORE's algebra/routing and sets `A ~ N(0,1/√n1)`,
-`B ~ N(0,1/√(3·r·n2))`, matching dense entry variance while remaining
-asymmetric; measured RMS ratio **1.007 / 0.999** and healthy bank gradients.
-Implemented in `kronecker/init.py` + `kronecker/layer4.py`; tests in
-`tests/test_layer4_init.py`. The locked 40-run sweep is frozen and still uses
-the old init; V3 is evaluated with separate tags/presets in
-`research_sweep.py` → `results/research/`.
+measured the asymmetric initialization's effective product at **1.0% (r2) /
+1.8% (r6)** of PyTorch dense-default RMS, with step-0 bank gradients ≈ 0.
+Calibrated asymmetric initialization (V3) keeps CORE's algebra/routing and
+sets `A ~ N(0,1/√n1)`, `B ~ N(0,1/√(3·r·n2))`, matching dense entry variance
+while remaining asymmetric; measured RMS ratio **1.007 / 0.999** and healthy
+bank gradients. Implemented in `kronecker/init.py` + `kronecker/layer4.py`;
+tests in `tests/test_layer4_init.py`. The locked 40-run sweep is frozen and
+retains the asymmetric initialization; calibrated asymmetric initialization
+is evaluated with separate tags/presets in `research_sweep.py` →
+`results/research/`.
 
 ## Phase 4 — Mini-LM comparison study ✅ (locked 40-run sweep)
 
@@ -161,8 +163,8 @@ prefixed by preset; locked sweep untouched) with presets:
 
 | preset | configs | purpose |
 |---|---|---|
-| `iso_total_724` | dense186, dense_moe23, kronecker_cal_r6, lowrank_r6 | ~724K total: matched dense controls + V3 + exact iso-storage low-rank |
-| `iso_total_632` / `calibrated` / `lowrank` | r2/r6 V3 and/or low-rank | calibration and storage controls at the ~632K point |
+| `iso_total_724` | dense186, dense_moe23, kronecker_cal_r6, lowrank_r6 | ~724K total: matched dense controls + calibrated asymmetric init (V3) + exact iso-storage low-rank |
+| `iso_total_632` / `calibrated` / `lowrank` | r2/r6 calibrated asymmetric and/or low-rank | calibration and storage controls at the ~632K point |
 | `optimizer` | kronecker_cal_r6 with bank LR×3, bank WD 0, 10% warmup | optimizer-knob pilot |
 
 Implemented: `kronecker-cal` and `lowrank-moe` backends in `train_lm.py`;
@@ -172,18 +174,20 @@ active-MAC/backend-flag support in `sweep_lm.py`; `diagnose_slow_learning.py`;
 `analysis/research/research_pilot.png`. CPU pilot runs are exploratory
 (2,000 steps, 2 seeds where compute allows); full 4-seed 5,000-step sweeps
 need CPU/GPU credits (see `.github/SPONSORSHIP.md`). These pilot artifacts
-and V3 material are deliberately excluded from the paper, which reports only
-the locked 40-run sweep.
+and calibrated-asymmetric-init material are deliberately excluded from the
+paper, which reports only the locked 40-run sweep.
 
 **Measured pilot (`iso_total_724`, 2,000 steps, 2 seeds, protocol 2, CPU):**
-calibrated V3 `kronecker_cal_r6` reaches **35.79 ± 0.39** validation ppl,
-versus **36.52 ± 0.45** (`dense186`), **37.86 ± 0.49** (`dense_moe23`), and
-**41.07 ± 0.84** (`lowrank_r6`). V3 beats all three stored-parameter-matched
-controls on both seeds. The locked old-init equal-active Kronecker `r=6` run
-at step 2,000 is 32.87/32.86, so V3 trails by **+2.92 ± 0.39**; that
-cross-budget comparison is not LR-schedule-matched (2,000-step OneCycle vs
-locked 5,000-step OneCycle). Pilot configs are stored-parameter-matched, not
-compute-matched. Validated: 8 research JSONs, 0 errors.
+calibrated asymmetric initialization (`kronecker_cal_r6`) reaches
+**35.79 ± 0.39** validation ppl, versus **36.52 ± 0.45** (`dense186`),
+**37.86 ± 0.49** (`dense_moe23`), and **41.07 ± 0.84** (`lowrank_r6`). It
+beats all three stored-parameter-matched controls on both seeds. The locked
+asymmetric-init equal-active Kronecker `r=6` run at step 2,000 is
+32.87/32.86, so calibrated asymmetric initialization trails by
+**+2.92 ± 0.39**; that cross-budget comparison is not LR-schedule-matched
+(2,000-step OneCycle vs locked 5,000-step OneCycle). Pilot configs are
+stored-parameter-matched, not compute-matched. Validated: 8 research JSONs,
+0 errors.
 
 ## Phase 5 — Memory tier v2 📋 (Colab + CPU-RAM hybrid)
 

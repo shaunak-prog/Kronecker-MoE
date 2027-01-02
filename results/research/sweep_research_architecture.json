@@ -1,0 +1,18 @@
+{
+ "protocol": 2,
+ "preset": "architecture",
+ "goal": "Step-2 architecture variants at the ~724K iso-storage point",
+ "anchor": "kron_cal_r6",
+ "data": "tinystories",
+ "steps": 2000,
+ "seeds": [
+  0
+ ],
+ "batch": 16,
+ "seq": 64,
+ "lr": 0.0015,
+ "eval_every": 200,
+ "vocab": 3000,
+ "cells": {},
+ "failures": []
+}

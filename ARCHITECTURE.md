@@ -139,7 +139,7 @@ python bench.py --with-train                       # claim 3 (tables)
 python train_peer.py                               # claim 4 (probes)
 python train_toy.py --ffn kronecker3               # V1 overfit gate
 python train_toy.py --ffn kronecker-hier --task domainfacts   # V2 gate
-python train_toy.py --ffn kronecker-cal            # V3 calibrated init gate
+python train_toy.py --ffn kronecker-cal            # V3 calibrated asymmetric init gate
 python train_toy.py --ffn lowrank-moe              # iso-storage control gate
 python diagnose_slow_learning.py --out results/diagnostics/slow_learning_init.json
 python analyze_results.py                          # locked report + paper figures
@@ -182,10 +182,11 @@ Two consequences to respect:
 
 1. **Gradient scale cascade.** `∇C ∝ A·B·δ` but `∇A ∝ B·C·δ` — with three
    multiplicands, the "healthy-direction" asymmetry matters even more. Measured
-   step-0 `|∇C|`: asymmetric init beats symmetric-noise init by ~**6 orders of
-   magnitude** (`tests/test_layer3.py`), yet absolute gradients remain ~1e-8 —
-   deep factorizations are trainable but need asymmetric init + likely larger
-   effective LR on the last factor at scale.
+   step-0 `|∇C|`: asymmetric initialization beats symmetric-noise
+   initialization by ~**6 orders of magnitude** (`tests/test_layer3.py`), yet
+   absolute gradients remain ~1e-8 — deep factorizations are trainable but
+   need asymmetric initialization + likely larger effective LR on the last
+   factor at scale.
 2. **Hardware hostility increases.** 16×16 mode-products are worse Tensor-Core
    fodder than 64×64; V1 is a *memory/expressivity* knob, not a speed knob.
    Rank-1 B/C with rank-r A is supported by the broadcast path in
@@ -235,10 +236,11 @@ questions — see ROADMAP phase R.
 - Use **V2** when the goal is expert *count* per byte (routing economics,
   domain-conditioned capacity) — e.g., the edge-deployment pitch — and treat
   semantic alignment as a research target, never a claim.
-- Use **V3** whenever training from scratch under a standard dense-scale
-  initialization assumption: it keeps CORE's algebra/routing/params and fixes
-  only the birth-scale gap (dense-variance-matched asymmetric init). The
-  locked sweep predates V3 and intentionally stays frozen.
+- Use **calibrated asymmetric initialization (V3)** whenever training from
+  scratch under a standard dense-scale initialization assumption: it keeps
+  CORE's algebra/routing/params and fixes only the birth-scale gap
+  (dense-variance-matched asymmetric initialization). The locked sweep
+  intentionally keeps the default asymmetric initialization and stays frozen.
 - Use the **low-rank MoE control** (`LowRankMoEMLP`, `rank` = same rank) to
   separate "Kronecker algebra" from "any iso-storage low-rank factorization":
   at `(d_model=128, d_ff=352)` it matches stored FFN params exactly for the
@@ -258,23 +260,25 @@ questions — see ROADMAP phase R.
   +1.59 vs dense, +3.30 vs dense-MoE).
 - Contributions to the equal-active deficit: capacity asymmetry (3.8× fewer
   FFN params than dense, 15.1× fewer than dense-MoE; 14.4× fewer active weight
-  entries touched), old init birth scale (~50–100× too small), shared optimizer
-  recipe, tiny unfused GEMMs (~2.9× slower on CPU), and an underfit horizon
+  entries touched), asymmetric-init birth scale (~50–100× too small), shared
+  optimizer recipe, tiny unfused GEMMs (~2.9× slower on CPU), and an underfit
+  horizon
   (39/40 runs still improving at 5k; last-1k gain 0.48–0.59 ppl).
 - Routing health: no dead experts in final eval; flat entropy 0.40–0.52 of
   log 8, V1 ~1.0, V2 coarse ~1.38 of log 4 (near-uniform over domains) with
   higher dual aux loss.
-- Device hygiene: 4 of 40 original runs used CUDA; validation numbers are
+- Device hygiene: 4 of the 40 runs used CUDA; validation numbers are
   deterministic/protocol-matched and included, CPU-only timing uses the other
   runs, and artifacts record device class only (not CPU model).
-- V3 step-0 diagnostics (`results/diagnostics/slow_learning_init.json`):
-  old asymmetric effective RMS ratio to dense = 0.010 (r2), 0.018 (r6), bank
-  grads ≈0; calibrated = 1.007 / 0.999 with bank grads A 0.039/0.043, B
-  0.101/0.147.
+- Calibrated asymmetric init step-0 diagnostics
+  (`results/diagnostics/slow_learning_init.json`): asymmetric-init effective
+  RMS ratio to dense = 0.010 (r2), 0.018 (r6), bank grads ≈0; calibrated
+  asymmetric = 1.007 / 0.999 with bank grads A 0.039/0.043, B 0.101/0.147.
 - Research sweep separation: `research_sweep.py` uses its own tags and
   `results/research/`; `analyze_research.py` validates/aggregates them,
   comparing with locked checkpoints at the same optimizer-step boundary.
   Pilot reports/figures live in `analysis/research/` (including the
-  V3/control diagnostic `init_diagnostics.png`); they are intentionally not
-  part of the paper. Never mix pilot JSONs into the locked analysis or
+  calibrated-asymmetric/control diagnostic `init_diagnostics.png`); they are
+  intentionally not part of the paper. Never mix pilot JSONs into the locked
+  analysis or
   overwrite Phase-4 results.

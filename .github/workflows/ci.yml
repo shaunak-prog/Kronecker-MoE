@@ -29,7 +29,7 @@ jobs:
         run: |
           python train_toy.py --ffn kronecker3 --task overfit --smoke --steps 120
           python train_toy.py --ffn kronecker-hier --task overfit --smoke --steps 120
-      - name: Post-Phase-4 lineages smoke (V3 calibrated init, low-rank control)
+      - name: Post-Phase-4 lineages smoke (V3 calibrated asymmetric init, low-rank control)
         run: |
           python train_toy.py --ffn kronecker-cal --task overfit --smoke --steps 120
           python train_toy.py --ffn lowrank-moe --task overfit --smoke --steps 120

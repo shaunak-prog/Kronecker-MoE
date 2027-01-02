@@ -768,9 +768,9 @@ def write_report(analysis: dict, out_dir: str) -> None:
       "few experts), 3f log(8)≈2.079 ~1.0, hierarchical over 4 domains "
       "(log 4=1.386) ~1.38 (nearly uniform over domains).\n")
     a("## Timing and CPU-only wall clock\n")
-    a("Several runs were recorded on a CUDA runtime in the original "
-      "notebook sweep; device is not part of the config match and resume "
-      "ignores it. Only CPU runs are used for wall-clock comparisons.\n")
+    a("Four of the 40 runs were recorded on a CUDA runtime; device is not "
+      "part of the config match and resume ignores it. Only CPU runs are "
+      "used for wall-clock comparisons.\n")
     a("| Regime | Backend | devices | CPU mean secs | CPU steps/s |")
     a("|---|---|---|---:|---:|")
     for regime in REGIMES:
@@ -824,10 +824,10 @@ def write_report(analysis: dict, out_dir: str) -> None:
       f"frontier at much larger storage (1.12M/23.87, 2.75M/22.16). At this "
       f"scale the result supports a memory-efficiency observation, not a "
       f"compute-efficiency claim.")
-    a("- **Mechanistic factors (measured previously and in "
-      "`results/diagnostics/`):** (1) the original asymmetric init starts "
+    a("- **Mechanistic factors (measured in "
+      "`results/diagnostics/`):** (1) the asymmetric initialization starts "
       "the effective product at ~1–2% of dense RMS with near-zero bank "
-      "gradients; V3 calibrated asymmetric init matches dense birth scale "
+      "gradients; calibrated asymmetric initialization matches dense birth scale "
       "(optimization effects are tested separately in the exploratory "
       "pilot analysis); (2) Kronecker's active compute "
       "in this geometry (~274K MACs) is near the dense-MoE budget, while its "

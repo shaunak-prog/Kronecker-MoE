@@ -55,7 +55,7 @@ def test_backend_flags_roundtrip_through_train_lm_parser():
             assert train_lm.ffn_kwargs_from_args(args) == kw
 
 
-def test_train_lm_defaults_reproduce_original_config():
+def test_train_lm_defaults_match_locked_config():
     args = train_lm.build_parser().parse_args([])
     assert args.ffn == "kronecker"
     assert args.data == "synthetic"
@@ -127,7 +127,7 @@ def test_resume_match_requires_protocol_and_full_config():
     ffn, d_ff, kw = sweep_lm.REGIMES["equal_total"]["runs"][0]
     res = _fake_res(args, ffn, d_ff, kw, 1)
     assert sweep_lm._matches(res, args, ffn, d_ff, kw, 1)
-    # old eval protocol must never be silently resumed
+    # a protocol-1 result must never be silently resumed
     assert not sweep_lm._matches(
         _fake_res(args, ffn, d_ff, kw, 1, protocol=1), args, ffn, d_ff, kw, 1)
     assert not sweep_lm._matches(res, args, ffn, d_ff, kw, 2)

@@ -1,6 +1,6 @@
 """V3 — Calibrated asymmetric init lineage (next after V2 hierarchical).
 
-The earlier lineages changed the *algebra* or the *routing*:
+V1 and V2 changed the *algebra* or the *routing*:
 
   CORE  (V0)  W_e = sum_r A_r (x) B_r        flat top-k routing
   V1          W_e = sum_r A_r (x) B_r (x) C_r flat top-k routing

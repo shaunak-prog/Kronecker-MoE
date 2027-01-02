@@ -13,6 +13,7 @@ same number of optimizer steps, and writes:
     analysis/research/curves.csv
     analysis/research/REPORT.md
     analysis/research/research_pilot.{png,svg}
+    analysis/research/research_architecture.{png,svg} (if variants available)
     analysis/research/research_init_r2.{png,svg}   (if calibrated r=2 available)
     analysis/research/pilot_results.tex            (with --write-tex)
 
@@ -47,13 +48,16 @@ PRESET_ORDER = ["iso_total_724", "calibrated", "iso_total_632",
 LOCKED_DIR_DEFAULT = "results/kron_moe_results"
 MAX_SEED = 3
 
-# Locked references that frame the new runs without mixing accounting regimes:
-# only exact-parameter matches or the old-initialization lineage at same shape.
+# Locked references that frame the research runs without mixing accounting
+# regimes: only exact-parameter matches or the asymmetric-initialization
+# lineage at the same shape.
 LOCKED_REFS = {
     "kronecker_cal_r6": [
-        ("locked_old_kron_equal_active", "equal_active", "kronecker")],
+        ("locked_asymmetric_kron_equal_active", "equal_active", "kronecker")],
     "kronecker_cal_r2": [
-        ("locked_old_kron_equal_total", "equal_total", "kronecker")],
+        ("locked_asymmetric_kron_equal_total", "equal_total", "kronecker")],
+    "kron_cal_r6": [
+        ("locked_asymmetric_kron_equal_active", "equal_active", "kronecker")],
     "lowrank_r6": [
         ("locked_kron_equal_active", "equal_active", "kronecker")],
     "lowrank_r2": [
@@ -63,12 +67,12 @@ LOCKED_REFS = {
 CFG_LABELS = {
     "dense186": "Dense\n(d_ff=186)",
     "dense_moe23": "Dense-MoE\n(d_ff=23)",
-    "kronecker_cal_r6": "Kron-V3\n(r=6)",
+    "kronecker_cal_r6": "Kron calibrated\n(r=6)",
     "lowrank_r6": "Low-rank\n(r=6)",
-    "kronecker_cal_r2": "Kron-V3\n(r=2)",
+    "kronecker_cal_r2": "Kron calibrated\n(r=2)",
     "lowrank_r2": "Low-rank\n(r=2)",
-    "kronecker_cal_r6_opt": "Kron-V3 opt\n(r=6)",
-    "kronecker_cal_r6_base": "Kron-V3 base\n(r=6)",
+    "kronecker_cal_r6_opt": "Kron calibrated opt\n(r=6)",
+    "kronecker_cal_r6_base": "Kron calibrated base\n(r=6)",
     "monarch_r6": "Monarch\n(r=6)",
     "scale_r6": "Scaled\n(r=6)",
     "hybrid_r5_d30": "Hybrid\n(r=5+d30)",
@@ -353,8 +357,10 @@ def write_csvs(analysis, out_dir):
             steps = int(steps_s)
             for name, c in group["cells"].items():
                 da = c["delta_ppl_vs_anchor"] or {}
-                old = c["locked_refs"].get("locked_old_kron_equal_active") or \
-                    c["locked_refs"].get("locked_old_kron_equal_total") or {}
+                locked_ref = (
+                    c["locked_refs"].get("locked_asymmetric_kron_equal_active")
+                    or c["locked_refs"].get("locked_asymmetric_kron_equal_total")
+                    or {})
                 summary_rows.append({
                     "preset": preset, "steps": steps, "config": name,
                     "ffn": c["ffn"], "d_ff": c["d_ff"],
@@ -368,8 +374,9 @@ def write_csvs(analysis, out_dir):
                     "delta_vs_anchor_mean": da.get("mean"),
                     "delta_vs_anchor_std": da.get("std"),
                     "wins_vs_anchor": da.get("wins"),
-                    "delta_vs_locked_old_mean": old.get("delta_mean"),
-                    "wins_vs_locked_old": old.get("wins"),
+                    "delta_vs_locked_asymmetric_mean":
+                        locked_ref.get("delta_mean"),
+                    "wins_vs_locked_asymmetric": locked_ref.get("wins"),
                     "device": ",".join(c["devices"]),
                     "secs_mean": c["secs_mean"],
                     "steps_per_s_mean": c["steps_per_s_mean"],
@@ -456,21 +463,23 @@ def write_report(analysis, out_dir):
                 a(f"- {_cell_line(c, group['anchor'])}")
             a("\n| Config | Backend | Total | FFN | Active MACs | "
               "Val ppl (mean±sd) | n | Steps/s | Δ vs anchor | "
-              "Locked old-Kron Δ |")
+              "Locked asymmetric-init Kron Δ |")
             a("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
             for name, c in group["cells"].items():
                 p = c["final_val_ppl"]
                 da = c["delta_ppl_vs_anchor"]
                 ds = (_pm(da["mean"], da["std"], sign=True)
                       + f" ({da['wins']}/{da['n']})" if da else "–")
-                old = None
-                for key in ("locked_old_kron_equal_active",
-                            "locked_old_kron_equal_total"):
+                locked_ref = None
+                for key in ("locked_asymmetric_kron_equal_active",
+                            "locked_asymmetric_kron_equal_total"):
                     if key in c["locked_refs"]:
-                        old = c["locked_refs"][key]
-                os_ = (_pm(old["delta_mean"], old["delta_std"], sign=True)
-                       + f" ({old['wins']}/{old['n']})"
-                       if old and old.get("n", 0) > 0 else "–")
+                        locked_ref = c["locked_refs"][key]
+                os_ = (_pm(locked_ref["delta_mean"],
+                           locked_ref["delta_std"], sign=True)
+                       + f" ({locked_ref['wins']}/{locked_ref['n']})"
+                       if locked_ref and locked_ref.get("n", 0) > 0
+                       else "–")
                 sps = c.get("steps_per_s_mean")
                 sps_s = f"{sps:.2f}" if sps is not None else "–"
                 a(f"| {name} | {c['ffn']} d_ff={c['d_ff']} | "
@@ -479,12 +488,12 @@ def write_report(analysis, out_dir):
                   f"{_pm(p['mean'], p['std'])} | {c['n_seeds']} | {sps_s} | "
                   f"{ds} | {os_} |")
             a("")
-            # per-seed + old-init reference
+            # per-seed + locked asymmetric-init reference
             a("Per-seed final validation perplexity (and matching locked "
-              "old-init reference at the same step count):\n")
+              "asymmetric-init reference at the same step count):\n")
             ref_key = None
-            for key in ("locked_old_kron_equal_active",
-                        "locked_old_kron_equal_total"):
+            for key in ("locked_asymmetric_kron_equal_active",
+                        "locked_asymmetric_kron_equal_total"):
                 if any(key in c["locked_refs"]
                        for c in group["cells"].values()):
                     ref_key = key
@@ -513,7 +522,8 @@ def write_report(analysis, out_dir):
     if not analysis["presets"]:
         pass
     a("\n## Notes\n")
-    a("- Locked old-Kron references are read at the same optimizer-step "
+    a("- Locked asymmetric-init Kron references are read at the same "
+      "optimizer-step "
       "boundary (locked curves evaluate every 200 steps; the pilot's last "
       "point is logged at step `steps-1`, so e.g. pilot 2,000 steps is "
       "compared with locked step 2,000).")
@@ -532,19 +542,34 @@ def write_report(analysis, out_dir):
         f.write("\n".join(lines) + "\n")
 
 
+def _cfg_color(name):
+    if name.startswith("dense_moe"):
+        return "#D55E00"
+    if name.startswith("dense"):
+        return "#333333"
+    if name.startswith("lowrank"):
+        return "#CC79A7"
+    if name.startswith(("kron_cal", "kronecker_cal")):
+        return "#009E73"
+    if name.startswith("monarch"):
+        return "#0072B2"
+    if name.startswith("scale"):
+        return "#56B4E9"
+    if name.startswith("hybrid"):
+        return "#E69F00"
+    if name.startswith("res"):
+        return "#8E44AD"
+    if name.startswith("kronecker"):
+        return "#009E73"
+    return "#666666"
+
+
 def _bar_panel(ax, cells, order, title, refs=None):
     import numpy as np
     xs = np.arange(len(order))
     vals = [cells[n]["final_val_ppl"]["mean"] for n in order]
     sds = [cells[n]["final_val_ppl"]["std"] or 0.0 for n in order]
-    colors = []
-    for n in order:
-        if n.startswith("kronecker_cal") or n.startswith("lowrank"):
-            colors.append("#009E73" if n.startswith("kronecker") else "#CC79A7")
-        elif n.startswith("dense_moe"):
-            colors.append("#D55E00")
-        else:
-            colors.append("#333333")
+    colors = [_cfg_color(n) for n in order]
     ax.bar(xs, vals, yerr=sds, color=colors, alpha=0.85, capsize=3,
            edgecolor="white")
     for i, n in enumerate(order):
@@ -596,19 +621,19 @@ def make_figures(analysis, fig_dir):
         if cells:
             fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.4))
             refs = []
-            old = None
-            for key in ("locked_old_kron_equal_active",
+            locked_ref = None
+            for key in ("locked_asymmetric_kron_equal_active",
                         "locked_kron_equal_active"):
                 for name in ("kronecker_cal_r6", "lowrank_r6"):
                     if name in cells and key in cells[name]["locked_refs"]:
-                        old = cells[name]["locked_refs"][key]
+                        locked_ref = cells[name]["locked_refs"][key]
                         break
-                if old:
+                if locked_ref:
                     break
-            if old:
-                refs.append((f"locked old-init Kron r6 @{steps} "
-                             f"({old['ppl_mean']:.2f})",
-                             old["ppl_mean"], "#0072B2", "--"))
+            if locked_ref:
+                refs.append((f"locked asymmetric-init Kron r6 @{steps} "
+                             f"({locked_ref['ppl_mean']:.2f})",
+                             locked_ref["ppl_mean"], "#0072B2", "--"))
             _bar_panel(axes[0], cells, order,
                        f"Iso-total ~724K: final ppl @ {steps} steps",
                        refs=refs)
@@ -618,10 +643,7 @@ def make_figures(analysis, fig_dir):
                 xs = [p["step"] for p in cur]
                 ys = [p["val_ppl_mean"] for p in cur]
                 sd = [p["val_ppl_std"] or 0.0 for p in cur]
-                col = ("#009E73" if name.startswith("kronecker") else
-                       "#CC79A7" if name.startswith("lowrank") else
-                       "#D55E00" if name.startswith("dense_moe") else
-                       "#333333")
+                col = _cfg_color(name)
                 axes[1].plot(xs, ys, marker="o", markersize=2.5, linewidth=1.4,
                              color=col, label=CFG_LABELS.get(name, name)
                              .replace("\n", " "))
@@ -629,13 +651,14 @@ def make_figures(analysis, fig_dir):
                     xs, [a - b for a, b in zip(ys, sd)],
                     [a + b for a, b in zip(ys, sd)], color=col, alpha=0.10,
                     linewidth=0)
-            # locked old Kron active curve up to pilot steps (mean over seeds)
+            # locked asymmetric-init Kron active curve up to pilot steps
             if locked_data_curves := _locked_curve_for(
-                    analysis, cells, steps, "locked_old_kron_equal_active",
+                    analysis, cells, steps, "locked_asymmetric_kron_equal_active",
                     "equal_active", "kronecker"):
                 lx, ly = locked_data_curves
                 axes[1].plot(lx, ly, linestyle="--", linewidth=1.2,
-                             color="#0072B2", label="locked old-init Kron r6")
+                             color="#0072B2",
+                             label="locked asymmetric-init Kron r6")
             axes[1].set_yscale("log")
             axes[1].set_xlabel("Training step")
             axes[1].set_ylabel("Validation perplexity (mean ± s.d.)")
@@ -645,6 +668,66 @@ def make_figures(analysis, fig_dir):
             fig.tight_layout()
             png = os.path.join(fig_dir, "research_pilot.png")
             svg = os.path.join(fig_dir, "research_pilot.svg")
+            fig.savefig(png)
+            fig.savefig(svg)
+            plt.close(fig)
+            written.extend([png, svg])
+
+    arch = analysis["presets"].get("architecture", {})
+    if arch:
+        steps_s = sorted(arch, key=int)[-1]
+        steps = int(steps_s)
+        group = arch[steps_s]
+        cells = group["cells"]
+        order = [n for n in ("kron_cal_r6", "monarch_r6", "scale_r6",
+                             "hybrid_r5_d30", "res_r4_res2") if n in cells]
+        if cells:
+            fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.4))
+            refs = []
+            locked_ref = None
+            anchor = cells.get("kron_cal_r6")
+            if anchor:
+                for key in ("locked_asymmetric_kron_equal_active",):
+                    if key in anchor["locked_refs"]:
+                        locked_ref = anchor["locked_refs"][key]
+                        break
+            if locked_ref:
+                refs.append((f"locked asymmetric-init Kron r6 @{steps} "
+                             f"({locked_ref['ppl_mean']:.2f})",
+                             locked_ref["ppl_mean"], "#0072B2", "--"))
+            _bar_panel(axes[0], cells, order,
+                       f"Architecture variants @ {steps} steps", refs=refs)
+            for name in order:
+                c = cells[name]
+                cur = c["curve"]
+                xs = [p["step"] for p in cur]
+                ys = [p["val_ppl_mean"] for p in cur]
+                sd = [p["val_ppl_std"] or 0.0 for p in cur]
+                col = _cfg_color(name)
+                axes[1].plot(xs, ys, marker="o", markersize=2.5, linewidth=1.4,
+                             color=col, label=CFG_LABELS.get(name, name)
+                             .replace("\n", " "))
+                axes[1].fill_between(
+                    xs, [a - b for a, b in zip(ys, sd)],
+                    [a + b for a, b in zip(ys, sd)], color=col, alpha=0.10,
+                    linewidth=0)
+            if locked_data_curves := _locked_curve_for(
+                    analysis, cells, steps,
+                    "locked_asymmetric_kron_equal_active",
+                    "equal_active", "kronecker"):
+                lx, ly = locked_data_curves
+                axes[1].plot(lx, ly, linestyle="--", linewidth=1.2,
+                             color="#0072B2",
+                             label="locked asymmetric-init Kron r6")
+            axes[1].set_yscale("log")
+            axes[1].set_xlabel("Training step")
+            axes[1].set_ylabel("Validation perplexity (mean ± s.d.)")
+            axes[1].set_title("Architecture variants (log scale)")
+            axes[1].grid(alpha=0.25, which="both")
+            axes[1].legend(frameon=False, fontsize=6.2, loc="upper right")
+            fig.tight_layout()
+            png = os.path.join(fig_dir, "research_architecture.png")
+            svg = os.path.join(fig_dir, "research_architecture.svg")
             fig.savefig(png)
             fig.savefig(svg)
             plt.close(fig)
@@ -660,14 +743,16 @@ def make_figures(analysis, fig_dir):
     if cal_r2 is not None:
         steps_s, cell, group = cal_r2
         steps = int(steps_s)
-        old = cell["locked_refs"].get("locked_old_kron_equal_total")
+        locked_ref = cell["locked_refs"].get(
+            "locked_asymmetric_kron_equal_total")
         fig, ax = plt.subplots(figsize=(4.6, 3.3))
         _bar_panel(ax, {cell["name"]: cell}, [cell["name"]],
-                   f"Calibrated init (V3) r=2 @ {steps} steps",
-                   refs=[(f"locked old-init Kron r2 @{steps} "
-                          f"({old['ppl_mean']:.2f})" if old else "old",
-                          old["ppl_mean"] if old else 0.0,
-                          "#0072B2", "--")] if old else None)
+                   f"Calibrated asymmetric init r=2 @ {steps} steps",
+                   refs=[(f"locked asymmetric-init Kron r2 @{steps} "
+                          f"({locked_ref['ppl_mean']:.2f})"
+                          if locked_ref else "locked asymmetric-init Kron r2",
+                          locked_ref["ppl_mean"] if locked_ref else 0.0,
+                          "#0072B2", "--")] if locked_ref else None)
         fig.tight_layout()
         png = os.path.join(fig_dir, "research_init_r2.png")
         svg = os.path.join(fig_dir, "research_init_r2.svg")
@@ -730,8 +815,9 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
     a(f"\\paragraph{{Pilot study ({steps:,}-step, {seed_note} {seed_word} "
       f"per configuration).}}")
     a(f"We ran the iso-total regime at $\\approx$724K total parameters for "
-      f"{steps:,} optimizer steps (protocol 2, CPU) to test whether calibrated "
-      f"V3 initialization, matched dense baselines, and an iso-storage "
+      f"{steps:,} optimizer steps (protocol 2, CPU) to test whether "
+      f"calibrated asymmetric initialization, matched dense baselines, and "
+      f"an iso-storage "
       f"low-rank control change the locked ordering. All numbers below are "
       f"measured from \\texttt{{results/research/}} and are exploratory "
       f"(short horizon, {seed_note} {seed_word}).")
@@ -747,7 +833,7 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
     lr = cells.get("lowrank_r6")
     bits = []
     if kv:
-        bits.append(f"calibrated Kronecker V3 at $r=6$ reaches "
+        bits.append(f"calibrated asymmetric Kronecker at $r=6$ reaches "
                     f"{cell_bits('kronecker_cal_r6')} validation perplexity")
     if dl:
         bits.append(f"dense ($d_{{\\text{{ff}}}}=186$) reaches "
@@ -762,10 +848,10 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
         a("At this measured point, " + "; ".join(bits) + ".")
     if kv:
         for key, lab in [
-            ("locked_old_kron_equal_active",
-             "the locked old-initialization Kronecker $r=6$ run"),
+            ("locked_asymmetric_kron_equal_active",
+             "the locked asymmetric-initialization Kronecker $r=6$ run"),
             ("locked_kron_equal_active",
-             "the locked old-initialization Kronecker $r=6$ run"),
+             "the locked asymmetric-initialization Kronecker $r=6$ run"),
         ]:
             ref = kv["locked_refs"].get(key)
             if ref and ref.get("n", 0) > 0:
@@ -773,7 +859,8 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
                   f"({_pm_tex(ref['ppl_mean'], ref['ppl_std'])}), "
                   f"the paired difference is "
                   f"{_pm_tex(ref['delta_mean'], ref['delta_std'], sign=True)} "
-                  f"perplexity ({ref['wins']}/{ref['n']} seeds favor V3).")
+                  f"perplexity ({ref['wins']}/{ref['n']} seeds favor "
+                  f"calibrated init).")
                 if steps != 5000:
                     a("That cross-budget reference is not schedule-matched: "
                       "the locked run anneals over 5{,}000 steps while the "
@@ -800,17 +887,18 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
             break
     if cal_r2:
         st, c = cal_r2
-        ref = c["locked_refs"].get("locked_old_kron_equal_total")
+        ref = c["locked_refs"].get("locked_asymmetric_kron_equal_total")
         p = c["final_val_ppl"]
         txt = (f"In a separate $r=2$ calibration pilot at {int(st):,} steps "
-               f"(n={c['n_seeds']}), V3 reaches "
-               f"{_pm_tex(p['mean'], p['std'])}")
+               f"(n={c['n_seeds']}), calibrated asymmetric initialization "
+               f"reaches {_pm_tex(p['mean'], p['std'])}")
         if ref and ref.get("n", 0) > 0:
             txt += (f" versus {_pm_tex(ref['ppl_mean'], ref['ppl_std'])} "
-                    f"for the locked old-init $r=2$ "
+                    f"for the locked asymmetric-init $r=2$ "
                     f"reference (paired delta "
                     f"{_pm_tex(ref['delta_mean'], ref['delta_std'], sign=True)}, "
-                    f"{ref['wins']}/{ref['n']} seeds favor V3)")
+                    f"{ref['wins']}/{ref['n']} seeds favor "
+                    f"calibrated init)")
         a(txt + ".")
     a("")
     a("\\begin{table}[t]")
@@ -819,7 +907,7 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
       f"{steps:,} steps ($\\approx$724K total parameters; protocol 2). "
       "All cells are trained for the same budget; $\\Delta$ vs anchor is the "
       "paired perplexity difference (negative is better) and wins count "
-      "seeds beating the anchor. Locked old-init reference is read at the "
+      "seeds beating the anchor. Locked asymmetric-init reference is read at the "
       "same step count. Values are exploratory, not a replacement for the "
       "locked 5{,}000-step sweep.}")
     a("\\label{tab:pilot}")
@@ -829,7 +917,7 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
     a("\\begin{tabular}{lrrrrrr}")
     a("\\toprule")
     a("Config & Total params & FFN params & Active MACs & Val ppl & "
-      "$\\Delta$ vs anchor & Locked old-Kron $\\Delta$ \\\\")
+      "$\\Delta$ vs anchor & Locked asymmetric-init Kron $\\Delta$ \\\\")
     a("\\midrule")
     for name in names:
         c = cells[name]
@@ -838,21 +926,23 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
         da = c["delta_ppl_vs_anchor"]
         ds = ((_pm_tex(da["mean"], da["std"], sign=True)
                + f" ({da['wins']}/{da['n']})") if da else "---")
-        old = None
-        for key in ("locked_old_kron_equal_active",
+        locked_ref = None
+        for key in ("locked_asymmetric_kron_equal_active",
                     "locked_kron_equal_active"):
             if key in c["locked_refs"]:
-                old = c["locked_refs"][key]
+                locked_ref = c["locked_refs"][key]
                 break
-        if old and old.get("n", 0) > 0:
-            os_ = (_pm_tex(old["delta_mean"], old["delta_std"], sign=True)
-                   + f" ({old['wins']}/{old['n']})")
+        if locked_ref and locked_ref.get("n", 0) > 0:
+            os_ = (_pm_tex(locked_ref["delta_mean"],
+                           locked_ref["delta_std"], sign=True)
+                   + f" ({locked_ref['wins']}/{locked_ref['n']})")
         else:
             os_ = "---"
         label = {
             "dense186": "Dense ($d_{\\text{ff}}=186$)",
             "dense_moe23": "Dense-MoE ($d_{\\text{ff}}=23$)",
-            "kronecker_cal_r6": "Kronecker V3 ($r=6$)",
+            "kronecker_cal_r6":
+                "Kronecker calibrated asymmetric ($r=6$)",
             "lowrank_r6": "Low-rank MoE ($r=6$)",
         }.get(name, name.replace("_", "\\_"))
         a(f"{label} & {c['total_params']:,} & {c['ffn_params']:,} & "
@@ -868,8 +958,9 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
           f"layer, dense ($d_{{\\text{{ff}}}}=186$) uses "
           f"{dl['active_macs_per_token_layer']:,} MACs and dense-MoE "
           f"($d_{{\\text{{ff}}}}=23$) {dmo['active_macs_per_token_layer']:,}, "
-          f"versus {kv['active_macs_per_token_layer']:,} for Kronecker V3 "
-          f"and {lr['active_macs_per_token_layer']:,} for the iso-storage "
+          f"versus {kv['active_macs_per_token_layer']:,} for calibrated "
+          f"asymmetric Kronecker and "
+          f"{lr['active_macs_per_token_layer']:,} for the iso-storage "
           f"low-rank control. This pilot therefore compares quality at "
           f"matched stored memory, not matched compute; the locked "
           f"equal-active comparison in Tables~\\ref{{tab:equal_active}} is "
@@ -884,8 +975,9 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
         a(f"\\caption{{Exploratory iso-total $\\approx$724K pilot at "
           f"{steps:,} steps: final validation perplexity (left; bars mean, "
           "error bars s.d., dots individual seeds; dashed line locked "
-          "old-init Kronecker $r=6$ at the same step count) and validation "
-          "curves (right). Measured from \\texttt{results/research/}.}")
+          "asymmetric-init Kronecker $r=6$ at the same step count) and "
+          "validation curves (right). Measured from "
+          "\\texttt{results/research/}.}")
         a("\\label{fig:pilot}")
         a("\\end{figure}")
     if cal_r2 and os.path.exists(os.path.join(fig_dir,
@@ -894,8 +986,8 @@ def write_tex(analysis, tex_path, fig_dir="analysis/research"):
         a("\\centering")
         a("\\includegraphics[width=0.55\\linewidth]"
           "{figures/research_init_r2.png}")
-        a(f"\\caption{{Calibrated V3 initialization at $r=2$ versus locked "
-          "old-init Kronecker at the same step count.}}")
+        a(f"\\caption{{Calibrated asymmetric initialization at $r=2$ "
+          "versus locked asymmetric-init Kronecker at the same step count.}}")
         a("\\label{fig:pilot_r2}")
         a("\\end{figure}")
     with open(tex_path, "w") as f:
@@ -907,6 +999,8 @@ def _present_figures(analysis):
     out = set()
     if analysis["presets"].get("iso_total_724"):
         out.add("research_pilot")
+    if analysis["presets"].get("architecture"):
+        out.add("research_architecture")
     cal = analysis["presets"].get("calibrated", {})
     if any("kronecker_cal_r2" in g["cells"] for g in cal.values()):
         out.add("research_init_r2")

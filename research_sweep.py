@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Research sweep (post-Phase-4): iso-total baselines, V3 calibrated init,
-iso-storage low-rank control, and optimizer pilots.
+"""Research sweep (post-Phase-4): iso-total baselines, calibrated asymmetric
+init (V3), iso-storage low-rank control, and optimizer pilots.
 
 This is deliberately SEPARATE from the locked Phase-4 sweep in ``sweep_lm.py``:
 the five-backend x two-regime x seeds{0..3} protocol-2 results stay frozen for
@@ -12,19 +12,25 @@ Presets
   iso_total_724 : same ~724K total params as equal_active Kronecker r=6
                   - dense d_ff=186
                   - dense-moe d_ff=23
-                  - kronecker-cal r=6  (V3 lineage, calibrated init)
+                  - kronecker-cal r=6  (V3 lineage, calibrated asymmetric init)
                   - lowrank-moe r=6    (exact same FFN storage as kron r=6)
   iso_total_632 : ~632K total params (equal_total point) controls
                   - kronecker-cal r=2
                   - lowrank-moe r=2
-  calibrated    : V3 calibrated init at r=2 and r=6 (seeds 0..3 if desired)
+  calibrated    : calibrated asymmetric init (V3) at r=2 and r=6
+                  (seeds 0..3 if desired)
   lowrank       : iso-storage low-rank controls at r=2 and r=6
-  optimizer     : pilot V3 r=6 with bank LR x3, bank weight decay 0,
-                  longer warmup (10%) — optional research knob test
+  optimizer     : pilot calibrated asymmetric init (V3) r=6 with bank LR x3,
+                  bank weight decay 0, longer warmup (10%) — optional knob test
+  architecture  : V4 architecture variants at the ~724K iso-storage point:
+                  calibrated Kron r=6 anchor, rank-wise Monarch permutations,
+                  per-projection output scales, dense shared branch, and
+                  per-expert low-rank residual
 
 Examples:
     python research_sweep.py --preset iso_total_724 --seeds 0,1,2,3 --steps 5000 --resume
     python research_sweep.py --preset calibrated --seeds 0 --steps 2000 --resume
+    python research_sweep.py --preset architecture --seeds 0 --steps 2000 --resume
     python research_sweep.py --preset iso_total_724 --dry
 """
 
@@ -73,7 +79,7 @@ PRESETS = {
         ],
     },
     "calibrated": {
-        "goal": "V3 calibrated asymmetric init at r=2 (632K) and r=6 (724K)",
+        "goal": "calibrated asymmetric init (V3) at r=2 (632K) and r=6 (724K)",
         "anchor": "kronecker_cal_r2",
         "configs": [
             _cfg("kronecker_cal_r2", "kronecker-cal", 352, dict(_KW, rank=2)),
@@ -89,7 +95,7 @@ PRESETS = {
         ],
     },
     "optimizer": {
-        "goal": "optimizer/schedule pilots for V3 r6 at matched ~724K geometry",
+        "goal": "optimizer/schedule pilots for calibrated asymmetric init (V3) r6 at matched ~724K geometry",
         "anchor": "kronecker_cal_r6_base",
         "configs": [
             _cfg("kronecker_cal_r6_base", "kronecker-cal", 352,

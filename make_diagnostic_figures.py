@@ -7,8 +7,8 @@ results/diagnostics/slow_learning_init.json   (from diagnose_slow_learning.py)
 
 Outputs
 -------
-analysis/research/init_diagnostics.png|svg  (repo diagnostics incl. V3/control)
-paper/figures/init_birthscale.png|svg       (paper: old init vs dense only)
+analysis/research/init_diagnostics.png|svg  (repo diagnostics incl. calibrated asymmetric/control)
+paper/figures/init_birthscale.png|svg       (paper: asymmetric initialization vs dense only)
 paper/figures/lineage.png|svg               (paper: CORE/V1/V2 + baselines)
 paper/figures/kronecker_overview.png|svg     (algebra + stored-parameter accounting)
 """
@@ -42,10 +42,10 @@ def init_figure(diag: dict, out_png: str, out_svg: str) -> None:
     order = [
         ("dense_66", "Dense\n66", "init"),
         ("dense_704", "Dense\n704", "init"),
-        ("kronecker_r2", "Kron r2\nold", "old"),
-        ("kronecker_cal_r2", "Kron r2\nV3", "cal"),
-        ("kronecker_r6", "Kron r6\nold", "old"),
-        ("kronecker_cal_r6", "Kron r6\nV3", "cal"),
+        ("kronecker_r2", "Kron r2\nasymmetric", "asym"),
+        ("kronecker_cal_r2", "Kron r2\ncalibrated\nasymmetric", "cal"),
+        ("kronecker_r6", "Kron r6\nasymmetric", "asym"),
+        ("kronecker_cal_r6", "Kron r6\ncalibrated\nasymmetric", "cal"),
         ("lowrank_r6", "Low-rank\nr6", "cal"),
     ]
     labels = [lab for _, lab, _ in order]
@@ -101,12 +101,12 @@ def init_figure(diag: dict, out_png: str, out_svg: str) -> None:
 
 
 def init_birthscale_figure(diag: dict, out_png: str, out_svg: str) -> None:
-    """Paper figure: old asymmetric init vs dense reference (no V3/controls)."""
+    """Paper figure: asymmetric initialization vs dense reference (no calibrated/control configs)."""
     order = [
         ("dense_66", "Dense\nref (66)", "dense"),
         ("dense_704", "Dense\nref (704)", "dense"),
-        ("kronecker_r2", "Kron r2\nold init", "kron"),
-        ("kronecker_r6", "Kron r6\nold init", "kron"),
+        ("kronecker_r2", "Kron r2\nasymmetric init", "kron"),
+        ("kronecker_r6", "Kron r6\nasymmetric init", "kron"),
     ]
     xs = list(range(len(order)))
     ratios = [diag[k]["init"]["ratio_mean"] for k, _, _ in order]
@@ -148,7 +148,7 @@ def init_birthscale_figure(diag: dict, out_png: str, out_svg: str) -> None:
     ax.set_yscale("log")
     ax.set_ylim(1e-9, 2.0)
     ax.set_xticks([0.5, 3.2])
-    ax.set_xticklabels(["Dense references", "Kronecker (old init)"],
+    ax.set_xticklabels(["Dense references", "Kronecker (asymmetric init)"],
                        fontsize=7.2)
     ax.set_ylabel("Step-0 gradient L2 norm (log)")
     ax.set_title("Step-0 FFN gradient norms")
@@ -332,7 +332,7 @@ def lineage_figure(out_png: str, out_svg: str) -> None:
         ("Equal active (~271K MACs)",
          "Dense-MoE 22.16$\\pm$0.25  |  Dense 23.87$\\pm$0.14  |  Kron 25.46$\\pm$0.21  |  Kron3 26.74$\\pm$0.16  |  Hier 29.53$\\pm$0.18"),
         ("Initialization diagnostic",
-         "old asymmetric init: effective RMS 1.0% (r2) / 1.8% (r6) of dense; bank gradients near zero"),
+         "asymmetric initialization: effective RMS 1.0% (r2) / 1.8% (r6) of dense; bank gradients near zero"),
     ]
     y = 2.07
     for k, v in rows:

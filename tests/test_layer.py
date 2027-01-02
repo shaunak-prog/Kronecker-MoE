@@ -31,10 +31,10 @@ def test_gradients_reach_every_bank_slice():
 
 def test_asymmetric_init_makes_ffn_output_tiny_at_step0():
     asym = KroneckerMoEMLP(**CFG, init="asymmetric")
-    symm = KroneckerMoEMLP(**CFG, init="kaiming")
+    kaiming = KroneckerMoEMLP(**CFG, init="kaiming")
     x = torch.randn(16, 64)
     with torch.no_grad():
-        a, b = asym(x).norm(), symm(x).norm()
+        a, b = asym(x).norm(), kaiming(x).norm()
     assert a < 0.1 * b  # B ~ 0 at init -> near-zero contribution, LoRA-style
 
 

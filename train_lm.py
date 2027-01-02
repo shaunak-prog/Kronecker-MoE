@@ -70,7 +70,8 @@ FFN_CHOICES = ["kronecker", "kronecker3", "kronecker-hier", "kronecker-cal",
                "kronecker-scale", "lowrank-moe", "dense-moe", "dense"]
 
 # Bump when the eval protocol or result schema changes incompatibly; sweep_lm
-# refuses to resume old-protocol JSONs so runs are never mixed silently.
+# refuses to resume JSONs with a different protocol version so runs are never
+# mixed silently.
 PROTOCOL = 2
 VAL_EVAL_WINDOWS = 128
 VAL_SUBSET_SEED = 12345
@@ -164,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
     # FFN shape knobs -- consulted only by the backend that uses them, so the
-    # defaults reproduce the original 2-factor / dense-MoE configs exactly.
+    # defaults reproduce the locked 2-factor / dense-MoE configs exactly.
     ap.add_argument("--n-experts", type=int, default=8)
     ap.add_argument("--rank", type=int, default=2)
     ap.add_argument("--r-shared", type=int, default=1)
@@ -203,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
 def ffn_kwargs_from_args(args: argparse.Namespace) -> dict:
     """FFN-layer kwargs for the selected backend (shared with sweep_lm.py).
 
-    Defaults reproduce the original configs bit-for-bit:
+    Defaults reproduce the locked configs bit-for-bit:
       kronecker -> n_experts=8, rank=2, r_shared=1, top_k=2, jitter=0.1
       dense-moe -> n_experts=8, top_k=2, jitter=0.1
       dense     -> {}

@@ -427,7 +427,7 @@
        ]
       },
       "locked_refs": {
-       "locked_old_kron_equal_active": {
+       "locked_asymmetric_kron_equal_active": {
         "regime": "equal_active",
         "ffn": "kronecker",
         "ppl_mean": 32.86710842936802,

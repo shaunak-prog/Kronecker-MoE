@@ -19,7 +19,7 @@ compute, dense-MoE attains $22.16 \pm 0.25$, dense $23.87 \pm 0.14$, and
 two-factor Kronecker $25.46 \pm 0.21$; all four seeds have this ordering.
 Three-factor and hierarchical variants do not close the gap at this scale.
 Several measured properties distinguish the equal-compute cells: the
-original asymmetric initialization starts the effective product at 1--2\% of
+asymmetric initialization starts the effective product at 1--2\% of
 dense-default RMS with near-zero bank gradients; at matched active MACs
 Kronecker stores 3.8$\times$ fewer FFN parameters than dense and
 15.1$\times$ fewer than dense-MoE; unfused factor operations run about
@@ -85,7 +85,7 @@ on 2/4 seeds, so the paired evidence is weak. At equal active compute,
 dense-MoE is best (22.16), dense is second (23.87), and Kronecker is third
 (25.46); all four seeds have this ordering. Both statements describe the
 same run matrix. Several measured properties of the locked setup accompany
-the equal-compute deficit: (1) the original asymmetric initialization starts
+the equal-compute deficit: (1) the asymmetric initialization starts
 the effective product at 1--2\% of dense-default RMS with near-zero bank
 gradients; (2) at equal active MACs, Kronecker has 3.8$\times$ less stored
 FFN than dense and 15.1$\times$ less than dense-MoE; (3) unfused factor
@@ -232,6 +232,12 @@ Two extension lineages are kept strictly separate in the codebase:
   \otimes C_{i,j}$, with a coarse domain router and a specialist router
   conditioned on the chosen domain, plus dual balance losses.
 \end{itemize}
+All Kronecker variants in this study use asymmetric initialization: each
+leading factor is drawn with standard deviation $1/\sqrt{n_i}$ and the
+trailing factor with standard deviation $10^{-3}$. Dense and dense-MoE layers use PyTorch's
+default \texttt{nn.Linear} initialization.
+\S\ref{sec:mechanisms} quantifies the resulting birth scale for the
+two-factor layers.
 
 \subsection{Compute and memory accounting}
 \label{sec:accounting}
@@ -267,7 +273,7 @@ evaluated every 200 steps (26 points including step 0), and result JSONs are
 written atomically. The sweep driver verifies protocol number, backend,
 geometry, optimizer schedule, dataset, and seed before resuming a run, and
 records per-run device and wall-clock seconds. Four of the 40 runs were
-originally executed on a CUDA device and the rest on CPU (the device is not
+executed on a CUDA device and the rest on CPU (the device is not
 part of the config match); all 40 validation numbers are protocol-matched
 and included in accuracy statistics, while wall-clock comparisons use
 CPU-only runs only. Artifacts record only the device class, not the CPU
@@ -410,9 +416,9 @@ touched by dense and dense-MoE. Thus at equal active MACs Kronecker has far
 less stored and active weight capacity than the baselines it is compared
 with. Conversely, at equal total parameters the structure gets 4.2$\times$
 more active MACs than dense (105,984 versus 25,344), yet only matches it on
-mean quality. In this geometry Kronecker is therefore neither the best use
-of a memory budget nor the best use of a compute budget, though it is
-competitive on the former and memory-efficient on the frontier.
+mean quality. In this geometry Kronecker is therefore not the best use
+of a compute budget; under a total-parameter (storage) budget it remains
+competitive and lies on the low-storage Pareto frontier.
 
 \subsection{Memory/quality Pareto frontier}
 \label{sec:pareto}
@@ -494,7 +500,7 @@ PyTorch's default \texttt{nn.Linear} initializes weights uniformly in
 $[-1/\sqrt{\text{fan\_in}}, 1/\sqrt{\text{fan\_in}}]$, with entry standard
 deviation $1/\sqrt{3\,\text{fan\_in}}$. At the gate/up shape
 ($\text{fan\_in}=128$) this is 0.0510; at the down shape ($\text{fan\_in}=
-352$) it is 0.0308. The original asymmetric scheme initializes
+352$) it is 0.0308. The asymmetric scheme initializes
 $A$ with entry variance $1/n_1$ and $B$ with entry standard deviation
 $10^{-3}$, so the effective product entry RMS is approximately
 $\sqrt{r}\,\sigma_A\sigma_B$. At $r=2$ this is $\approx 5.0\times 10^{-4}$
@@ -516,7 +522,7 @@ but the residual branch starts roughly 50--100$\times$ below dense scale.
 \caption{Left: effective product RMS at initialization relative to
 PyTorch's dense-linear default (log scale; dense reference bars equal 1 by
 construction). Right: step-0 FFN gradient norms for dense weight matrices
-and Kronecker banks (log scale). The old asymmetric init is 50--100$\times$
+and Kronecker banks (log scale). The asymmetric init is 50--100$\times$
 smaller than dense default and leaves bank gradients near zero. Data:
 \texttt{results/diagnostics/slow\_learning\_init.json}.}
 \label{fig:init_birthscale}
@@ -566,7 +572,7 @@ significant equal-total lead over dense (paired mean $-0.082$, SD 0.352,
 2/4 wins). Paired deltas are reported without post-hoc significance claims.
 
 \paragraph{Mixed devices and wall clock.}
-Four original runs used CUDA and 36 used CPU; JSON artifacts record device
+Four of the 40 runs used CUDA and 36 used CPU; JSON artifacts record device
 class only, not CPU hardware. Accuracy statistics are unaffected (protocol
 is deterministic and device-independent within numerical tolerance), but
 CPU timing averages are descriptive of the recorded hosts, not a
@@ -602,7 +608,7 @@ from dense is 0.08 perplexity with 2/4 paired seeds, so the equal-total
 evidence is statistically weak. At matched active compute, the structure is
 consistently worse than both dense and dense-MoE on every seed. The sweep
 does not isolate a single cause: at equal active MACs Kronecker stores much
-less FFN capacity, its original asymmetric initialization starts the
+less FFN capacity, its asymmetric initialization starts the
 effective product about 50--100$\times$ below dense scale with near-zero
 bank gradients, all backends share one optimizer recipe, the factor
 operations are unfused on CPU, and every model is still improving at 5,000

@@ -50,7 +50,7 @@ def test_calibrated_2factor_empirical_product_rms():
     W = reference_kron_matrix(A, B)
     rms = W.pow(2).mean().sqrt().item()
     assert rms == pytest.approx(dense_default_std(n1 * n2), rel=0.15)
-    # much larger than the old asymmetric 1e-3 trailing factor
+    # much larger than the asymmetric mode's 1e-3 trailing factor
     A2 = torch.empty(rank, m1, n1)
     B2 = torch.empty(rank, m2, n2)
     init_kron_banks(A2, B2, mode="asymmetric")
@@ -86,7 +86,7 @@ def test_v3_param_count_and_forward_backward_and_telemetry():
                 "effective_product_rms", "init_effective_product_rms"):
         assert key in t
     assert t["init_effective_product_rms"] > 0
-    # calibrated branch is not born at near-zero output like old asymmetric
+    # calibrated branch is not born at near-zero output like asymmetric init
     torch.manual_seed(0)
     core2 = KroneckerMoEMLP(**kw, init="asymmetric")
     torch.manual_seed(0)

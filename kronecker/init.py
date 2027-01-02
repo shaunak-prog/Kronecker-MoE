@@ -3,7 +3,7 @@
 Why asymmetric (per the design notes): the gradient of A is proportional to B
 and vice versa. If BOTH banks start at tiny random noise (std=0.02), the
 product-gradient starts at ~0.02^2 and training stalls at a saddle point.
-LoRA-style asymmetry (A ~ Kaiming, B ~ near-zero) breaks this: B gets a
+LoRA-style asymmetry (A ~ 1/sqrt(n1), B ~ near-zero) breaks this: B gets a
 healthy gradient immediately and grows, unlocking A afterwards.
 
 ``calibrated`` (V3 lineage) keeps the asymmetric two-bank split but replaces
@@ -75,7 +75,8 @@ def init_kron_banks(
         calibrated:  A ~ N(0, 1/sqrt(n1)), B ~ N(0, 1/sqrt(3*rank*n2)) so the
                      effective product matches dense-default entry variance.
         symmetric:   both ~ N(0, 0.02)  -- the scheme the notes warn about.
-        kaiming:     both ~ N(0, sqrt(2 / fan_in)) -- variance-matched, symmetric.
+        kaiming:     each factor gets Kaiming-normal scale sqrt(2 / n_i)
+                     (per-factor variance matching; not the 0.02 trap).
     """
     if A.ndim < 2 or B.ndim < 2:
         raise ValueError("banks must be (..., m1, n1) and (..., m2, n2)")
@@ -115,8 +116,8 @@ def init_kron_triple(
     gradient (proportional to A and B signals) is healthy from step 0; C
     starts near zero, so the effective 3-way product ``A (x) B (x) C`` — and
     hence the residual contribution — begins near zero and grows. With all
-    three at tiny symmetric noise, every product-gradient starts ~0.02^2 and
-    the layer is paralyzed (same trap, cubed).
+    three at 0.02 (the symmetric mode), every product-gradient starts ~0.02^2
+    and the layer is paralyzed (same trap, cubed).
 
     modes:
         asymmetric:  A ~ N(0, 1/sqrt(n1)), B ~ N(0, 1/sqrt(n2)), C ~ N(0, 1e-3)
@@ -124,7 +125,7 @@ def init_kron_triple(
                      effective product matches dense-default entry variance
                      (Var = rank * (1/n1) * (1/n2) * (1/(3 rank n3))).
         symmetric:   all ~ N(0, 0.02)          -- the trap, for ablations
-        kaiming:     all ~ N(0, sqrt(2/n_i))   -- variance-matched, symmetric
+        kaiming:     each factor gets sqrt(2 / n_i)  -- per-factor Kaiming scale
     """
     if A.ndim < 2 or B.ndim < 2 or C.ndim < 2:
         raise ValueError("each bank must be (…, rows, cols)")

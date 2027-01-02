@@ -18,8 +18,8 @@ numerical claim reproducible on a plain CPU.**
 > the low-storage Pareto frontier. At equal active MACs, dense-MoE (22.16)
 > and dense (23.87) beat Kronecker (25.46) with the same ordering on every
 > seed. Several measured properties accompany the equal-compute deficit,
-> including the original asymmetric initialization being born ~50–100×
-> smaller than dense scale. A separate exploratory pilot tests calibrated V3
+> including the asymmetric initialization being born ~50–100× smaller than
+> dense scale. A separate exploratory pilot tests calibrated asymmetric
 > initialization and an exact iso-storage low-rank control.
 >
 > **Paper:** *Kronecker-Factorized Mixture-of-Experts: Memory Efficiency
@@ -69,8 +69,8 @@ Paired deltas and per-seed values are in
   18,720 active factor entries vs 270,336 for dense/dense-MoE (14.4× fewer).
   At equal total parameters it gets 4.2× more active MACs than dense and still
   only ties it.
-- **Mechanisms (measured, not one bug):** (1) original asymmetric init is born
-  at 1–2% of dense effective RMS with near-zero bank gradients; (2) the
+- **Mechanisms (measured, not one bug):** (1) the asymmetric initialization is
+  born at 1–2% of dense effective RMS with near-zero bank gradients; (2) the
   capacity asymmetry above; (3) shared optimizer recipe (LR/WD/schedule);
   (4) tiny unfused factor GEMMs make it ~2.9× slower than dense on CPU
   (2.88 vs 8.16 steps/s in equal-total; 1.75 vs 5.05 in equal-active);
@@ -149,20 +149,21 @@ Verified **exactly** against PyTorch's own `torch.kron`:
 
 Standard transformer recipes fail on Kronecker layers. All fixes are default-on:
 
-1. **Asymmetric init, now with a calibrated variant (V3)** — `∇A ∝ B` and
-   `∇B ∝ A`; both-banks-tiny noise starts every product-gradient at ~0.02²
-   (saddle paralysis). The original LoRA-style `A` (Xavier-scale) / `B` (1e-3)
-   lift step-0 `∇B` **13.8×** and pass the toy gates, but Phase-4 diagnostics
-   measured that the *effective product* then starts at only **1.0–1.8%** of
-   dense-default RMS with bank gradients ≈ 0. V3 **calibrated asymmetric init**
-   keeps the two-factor algebra/routing and sets
+1. **Asymmetric initialization (+ calibrated asymmetric variant, V3)** —
+   `∇A ∝ B` and `∇B ∝ A`; both-banks-tiny noise starts every
+   product-gradient at ~0.02² (saddle paralysis). The LoRA-style asymmetric
+   rule `A` (Xavier-scale) / `B` (1e-3) lifts step-0 `∇B` **13.8×** and passes
+   the toy gates, but Phase-4 diagnostics measured that the *effective product*
+   then starts at only **1.0–1.8%** of dense-default RMS with bank gradients
+   ≈ 0. **Calibrated asymmetric initialization (V3)** keeps the two-factor
+   algebra/routing and sets
    `A ~ N(0, 1/√n1)`, `B ~ N(0, 1/√(3·r·n2))`, so effective product variance
    matches PyTorch’s dense default `1/(3·fan_in)`. Measured RMS ratio to dense:
    **1.007 (r2) / 0.999 (r6)** with healthy step-0 bank gradients
    (`A ≈ 0.039–0.043`, `B ≈ 0.101–0.147`). See
    [`diagnose_slow_learning.py`](diagnose_slow_learning.py) and
    `results/diagnostics/slow_learning_init.json`. The locked Phase-4 sweep
-   predates V3 and keeps its original init.
+   predates V3 and retains the default asymmetric initialization.
 2. **FP32 top-k router + Switch aux loss** (+ multiplicative jitter), always-on
    shared ranks bypassing the router.
 3. **Nonlinearity placement** — SiLU·up acts on the flattened rank-summed
@@ -196,7 +197,7 @@ Trainability **parity** at 300 steps on the overfit task:
 
 ---
 
-# Part 2 — Extension lineages: 3-factor and calibrated init
+# Part 2 — Extension lineages: 3-factor and calibrated asymmetric init
 
 All extensions use the same algebra or routing family; the repo keeps them
 strictly separate:
@@ -206,7 +207,7 @@ strictly separate:
 | CORE (V0) | `Σ_r A⊗B` | flat top-k over E | asymmetric (locked sweep) | proven phases 1–4 |
 | **V1 — flat 3-factor** | `Σ_r A⊗B⊗C` | flat top-k over E *(unchanged)* | asymmetric triple | implemented + tested |
 | **V2 — hierarchical** | `A⊗B_i⊗C_{i,j}` | **tree**: domain, then conditioned specialist | asymmetric triple | implemented + tested |
-| **V3 — calibrated init** | `Σ_r A⊗B` *(unchanged)* | flat top-k over E *(unchanged)* | **calibrated asymmetric** (dense-variance matched) | implemented + tested; pilot in `analysis/research/` |
+| **V3 — calibrated asymmetric init** | `Σ_r A⊗B` *(unchanged)* | flat top-k over E *(unchanged)* | **calibrated asymmetric** (dense-variance matched) | implemented + tested; pilot in `analysis/research/` |
 | **Control** | low-rank dense experts `W=UV` | flat top-k / shared | dense-variance matched | iso-storage control |
 
 ## 2.1 V1: `Kronecker3MoEMLP` — the compression ablation
@@ -250,7 +251,7 @@ W_{i,j} = (Σ_t A_t) ⊗ B_i ⊗ C_{i,j}        weight = p_B(i) · p_C(j|i)
   regimes (29.53 equal total; 29.53 equal active), with near-uniform coarse
   routing (entropy ≈1.38 of log 4 = 1.386) and high dual aux loss.
 
-## 2.3 V3: `CalibratedKroneckerMoEMLP` — next lineage after hierarchical
+## 2.3 V3: `CalibratedKroneckerMoEMLP` — calibrated asymmetric initialization
 
 Keeps CORE's two-factor algebra, parameter count, forward math, and flat
 top-k routing; changes **only** the initialization to the calibrated
@@ -266,8 +267,8 @@ calibrated:    A ~ N(0, 1/√n1),   B ~ N(0, 1/√(3·r·n2))
 Still asymmetric (`σ_A/σ_B ≈ 3–3.5` at r=2, `≈5–6` at r=6), so the bilinear
 saddle is broken, but the residual branch is born at dense-like scale instead
 of ~50–100× too small. `tests/test_layer4_init.py` pins analytic and empirical
-variance matching for 2-factor and 3-factor calibrated variants; the locked
-40-run sweep is unchanged and uses the original init.
+variance matching for 2-factor and 3-factor calibrated-asymmetric variants; the
+locked 40-run sweep is unchanged and uses the asymmetric initialization.
 
 ## 2.4 How to run all lineages
 
@@ -275,7 +276,7 @@ variance matching for 2-factor and 3-factor calibrated variants; the locked
 python train_toy.py                                        # CORE 2-factor (default)
 python train_toy.py --ffn kronecker3                       # V1 flat 3-factor
 python train_toy.py --ffn kronecker-hier --task domainfacts  # V2 hierarchy
-python train_toy.py --ffn kronecker-cal                    # V3 calibrated init
+python train_toy.py --ffn kronecker-cal                    # V3 calibrated asymmetric init
 python train_toy.py --ffn lowrank-moe                      # iso-storage control
 python bench.py --with-train                               # all tables above
 ```
@@ -341,13 +342,13 @@ scale). Every backend is still improving at step 5,000.*
 *Left: initial effective-product RMS relative to PyTorch's dense-linear
 default (log scale). Right: step-0 gradient norms by factor group (symlog).
 Measured by `python diagnose_slow_learning.py`; data in
-`results/diagnostics/slow_learning_init.json`. The V3/control panel is kept
-in repository analysis, not in the paper.*
+`results/diagnostics/slow_learning_init.json`. The calibrated-asymmetric and
+control panel is kept in repository analysis, not in the paper.*
 
-- **Birth-scale gap:** original asymmetric init has effective RMS ratio 0.010
-  (r2) and 0.018 (r6) vs dense default, with bank gradient L2 ≈ 0.0 (A) and
-  1e-5 / 4.1e-5 (B). Calibrated V3 ratios are 1.007 / 0.999 with bank
-  gradients 0.039/0.101 (r2) and 0.043/0.147 (r6).
+- **Birth-scale gap:** the asymmetric initialization has effective RMS ratio
+  0.010 (r2) and 0.018 (r6) vs dense default, with bank gradient L2 ≈ 0.0 (A)
+  and 1e-5 / 4.1e-5 (B). Calibrated asymmetric ratios are 1.007 / 0.999 with
+  bank gradients 0.039/0.101 (r2) and 0.043/0.147 (r6).
 - **Capacity mismatch at equal compute:** Kronecker r6 stores 143,168 FFN
   params vs dense 540,672 and dense-MoE 2,164,736; active weight entries
   touched per token are 18,720 vs 270,336 (14.4×).
@@ -355,7 +356,7 @@ in repository analysis, not in the paper.*
   runs are still at their minimum at step 5,000; last-1k gains 0.48–0.59 ppl.
 - **Kernel overhead:** CPU-only steps/s: equal-total Kron 2.88 vs Kron3 1.43,
   Hier 1.30, dense-MoE 6.12, dense 8.16; equal-active Kron 1.75 vs Kron3 1.14,
-  Hier 0.71, dense-MoE 3.84, dense 5.05. Four original runs ran on CUDA
+  Hier 0.71, dense-MoE 3.84, dense 5.05. Four of the 40 runs ran on CUDA
   (equal_total/Kron/s2; equal_active/Hier/s1; equal_active/dense-moe/s1;
   equal_active/dense/s1): their validation numbers are included, their timings
   are excluded, and artifacts record device class only (not CPU model), so
@@ -381,8 +382,8 @@ params, 273,920 active MACs), the `iso_total_724` preset adds:
 |---|---|---:|---:|---:|---|
 | `dense186` | dense d_ff=186 | 724,096 | 142,848 | 71,424 | total-parameter-matched dense control |
 | `dense_moe23` | dense-MoE d_ff=23 | 724,608 | 143,360 | 18,688 | total-parameter-matched dense-expert MoE |
-| `kronecker_cal_r6` | V3 calibrated, r=6 | 724,416 | 143,168 | 273,920 | old-init target with V3 init |
-| `lowrank_r6` | low-rank dense experts, r=6 | 724,416 | 143,168 | 19,744 | **exact iso-storage** control (same 18,720 factor entries touched per token; 13.9× fewer active MACs than V3) |
+| `kronecker_cal_r6` | calibrated asymmetric, r=6 | 724,416 | 143,168 | 273,920 | locked asymmetric-init geometry with calibrated asymmetric init |
+| `lowrank_r6` | low-rank dense experts, r=6 | 724,416 | 143,168 | 19,744 | **exact iso-storage** control (same 18,720 factor entries touched per token; 13.9× fewer active MACs than calibrated asymmetric Kronecker) |
 
 The low-rank control explains the separation between "some structured
 compression" and "Kronecker algebra specifically": at the benchmark geometry
@@ -392,21 +393,24 @@ matches or beats Kronecker at the same storage, Kronecker's extra arithmetic
 is not justified; if Kronecker beats it, the Kronecker constraint is doing
 real work. Both outcomes are reported as measured.
 
-Other presets: `calibrated` (V3 r=2/r=6), `iso_total_632` (r=2 controls),
-`lowrank` (r=2/r=6 controls), `optimizer` (V3 r=6 with bank LR ×3, bank weight
-decay 0, 10% warmup). `train_lm.py` also supports `--weight-decay`,
+Other presets: `calibrated` (calibrated asymmetric r=2/r=6), `iso_total_632`
+(r=2 controls), `lowrank` (r=2/r=6 controls), `optimizer` (calibrated
+asymmetric r=6 with bank LR ×3, bank weight decay 0, 10% warmup).
+`train_lm.py` also supports `--weight-decay`,
 `--bank-lr-mult`, `--bank-wd`, `--warmup-frac`, and `--out-dir`.
 
 ### Measured pilot status
 
 <!-- PILOT-SUMMARY:START -->
 **Measured 2,000-step iso-total pilot (~724K total parameters, 2 seeds, CPU,
-protocol 2):** calibrated V3 at `r=6` reaches **35.79 ± 0.39** validation
-perplexity, versus **36.52 ± 0.45** for dense (`d_ff=186`), **37.86 ± 0.49**
-for dense-MoE (`d_ff=23`), and **41.07 ± 0.84** for the exact iso-storage
-low-rank MoE control. V3 beats all three stored-parameter-matched controls on
-both seeds. Against the locked old-init Kronecker `r=6` run at the same step
-count (32.87/32.86), V3 trails by **+2.92 ± 0.39**; that comparison is not
+protocol 2):** calibrated asymmetric initialization at `r=6` reaches
+**35.79 ± 0.39** validation perplexity, versus **36.52 ± 0.45** for dense
+(`d_ff=186`), **37.86 ± 0.49** for dense-MoE (`d_ff=23`), and **41.07 ± 0.84**
+for the exact iso-storage low-rank MoE control. It beats all three
+stored-parameter-matched controls on both seeds. Against the locked
+asymmetric-init Kronecker `r=6` run at the same step count (32.87/32.86), the
+calibrated asymmetric initialization trails by **+2.92 ± 0.39**; that
+comparison is not
 LR-schedule-matched (2,000-step OneCycle versus locked 5,000-step OneCycle),
 so it is indicative only. The pilot is stored-parameter-matched, not
 compute-matched. Full details and caveats:
@@ -476,8 +480,9 @@ HuggingFace into `data/` (gitignored); results JSONs under
   trainability, not language-model quality. The overfit gate needed unique
   sequence anchors; naive random batches carry an irreducible ~0.02 CE floor.
 - **Deeper factorization = harder optimization.** V1/V2 shrink early gradient
-  scale further; V3 fixes the *birth scale* but its pilot is short-horizon.
-  `train_lm.py` optimizer knobs are implemented; locked results do not use them.
+  scale further; calibrated asymmetric initialization (V3) fixes the *birth
+  scale* but its pilot is short-horizon. `train_lm.py` optimizer knobs are
+  implemented; locked results do not use them.
 - **One geometry.** Factor shapes are balanced divisor pairs for 128 and 352;
   other dimensions may degrade to `(1, d)`. Low-rank parameter matching is
   exact only at this geometry.
@@ -507,7 +512,7 @@ HuggingFace into `data/` (gitignored); results JSONs under
 kronecker/
   kron.py         zero-materialization ops: 2-factor + 3-factor (kronecker_apply3)
   dims.py         kron_pair / kron_triple / factor_triple + profile(_hier)
-  init.py         asymmetric, calibrated (V3), symmetric, kaiming bank init
+  init.py         asymmetric, calibrated asymmetric, symmetric, Kaiming bank init modes
   router.py       FP32 top-k + Switch aux + entropy telemetry
   layer.py        KroneckerMoEMLP          — CORE, 2-factor
   layer3.py       Kronecker3MoEMLP         — V1, flat 3-factor
@@ -564,7 +569,8 @@ publishes a tier, the profile may not show an active sponsor button.
 1. **Fused Triton fwd/bwd** for both lineages (SRAM-resident intermediates,
    recompute-in-backward) — the wall-clock unlock; functional cores are ready.
 2. **IsoFLOP scaling**: does the memory advantage survive at 30M–500M params
-   with longer training, and does V3 close the equal-active gap?
+   with longer training, and does calibrated asymmetric initialization close
+  the equal-active gap?
 3. **Rank allocation**: uniform r vs per-expert r vs mixed 2-factor/3-factor
    layouts; compare against low-rank/quantized baselines at matched storage.
 4. **Can hierarchy alignment be earned?** Contrastive/orthogonality losses

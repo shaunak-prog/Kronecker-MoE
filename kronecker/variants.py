@@ -16,7 +16,6 @@ new stored parameters are counted by the standard ``sum(p.numel())`` path.
 from __future__ import annotations
 
 import math
-import random
 from typing import Dict
 
 import torch
@@ -24,7 +23,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from .baselines import DenseSwiGLUMLP
-from .dims import swiglu_shapes
+from .dims import factor_pair, swiglu_shapes
 from .layer import _PROJECTIONS
 from .layer4 import CalibratedKroneckerMoEMLP
 
@@ -77,6 +76,7 @@ class HybridKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
             if self.dense_shared is not None else 0
         )
         prof["dense_shared_params"] = shared_dense
+        prof["total_ffn_params"] = prof["kronecker_ffn_params"] + shared_dense
         return prof
 
 
@@ -84,7 +84,7 @@ class ResidualKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
     """Kronecker base matrix plus a small per-expert low-rank residual.
 
     For each projection and routed expert, ``W = W_kron + U_r V_r`` where
-    ``U_r`` has shape ``(res_rank, d_out)`` and ``V_r`` has shape
+    ``U_r`` has shape ``(d_out, res_rank)`` and ``V_r`` has shape
     ``(res_rank, d_in)``.  At the benchmark geometry one residual rank per
     expert costs exactly one Kronecker bank rank slice (1,440 params across
     gate/up/down), so ``(rank + res_rank)`` is an exact storage comparison.
@@ -122,8 +122,10 @@ class ResidualKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
         self.res_V = nn.ParameterDict()
         if self.res_rank > 0:
             for pname, shapes in swiglu_shapes(d_model, d_ff).items():
+                # Same orientation convention as LowRankLinear: U is
+                # (d_out, res_rank), V is (res_rank, d_in).
                 self.res_U[pname] = nn.Parameter(
-                    torch.empty(n_experts, self.res_rank, shapes.d_out))
+                    torch.empty(n_experts, shapes.d_out, self.res_rank))
                 self.res_V[pname] = nn.Parameter(
                     torch.empty(n_experts, self.res_rank, shapes.d_in))
                 nn.init.normal_(
@@ -135,7 +137,7 @@ class ResidualKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
 
     def _residual(self, pname: str, e: int, x: torch.Tensor) -> torch.Tensor:
         V = self.res_V[pname][e]                 # (res_rank, d_in)
-        U = self.res_U[pname][e]                 # (res_rank, d_out)
+        U = self.res_U[pname][e]                 # (d_out, res_rank)
         return F.linear(F.linear(x, V), U)
 
     def _expert_routed(self, e: int, x: torch.Tensor) -> torch.Tensor:
@@ -162,6 +164,7 @@ class ResidualKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
             if self.res_rank > 0 else 0
         )
         prof["residual_params"] = residual
+        prof["total_ffn_params"] = prof["kronecker_ffn_params"] + residual
         return prof
 
     def telemetry(self) -> Dict[str, float]:
@@ -218,8 +221,8 @@ class MonarchKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
         max_rank = max(self.rank, self.r_shared, 1)
         shapes = swiglu_shapes(d_model, d_ff)
         for idx, (pname, s) in enumerate(shapes.items()):
-            (n1, n2) = _factor_pair_2(s.d_in)
-            (m1, m2) = _factor_pair_2(s.d_out)
+            (n1, n2) = factor_pair(s.d_in)
+            (m1, m2) = factor_pair(s.d_out)
             assert n1 * n2 == s.d_in and m1 * m2 == s.d_out
             in_perm = _fixed_permutations(s.d_in, max_rank, 202401 + 17 * idx)
             out_perm = _fixed_permutations(s.d_out, max_rank, 202451 + 17 * idx)
@@ -242,10 +245,10 @@ class MonarchKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
         out = torch.zeros(N, d_out, dtype=y.dtype, device=y.device)
         return out.scatter_add_(1, idx, y)
 
-
-def _factor_pair_2(d: int) -> tuple[int, int]:
-    from .dims import factor_pair
-    return factor_pair(d)
+    def param_profile(self) -> Dict[str, float]:
+        prof = super().param_profile()
+        prof["total_ffn_params"] = prof["kronecker_ffn_params"]
+        return prof
 
 
 class ScaledKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
@@ -279,6 +282,13 @@ class ScaledKroneckerMoEMLP(CalibratedKroneckerMoEMLP):
 
     def _proj(self, pname, A_e, B_e, t):
         return super()._proj(pname, A_e, B_e, t) * self.proj_scale[pname]
+
+    def param_profile(self) -> Dict[str, float]:
+        prof = super().param_profile()
+        n_scales = len(self.proj_scale)
+        prof["output_scale_params"] = n_scales
+        prof["total_ffn_params"] = prof["kronecker_ffn_params"] + n_scales
+        return prof
 
     def telemetry(self) -> Dict[str, float]:
         t = super().telemetry()

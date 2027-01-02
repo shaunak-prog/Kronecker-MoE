@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Diagnose the slow-start hypothesis for Kronecker banks.
 
-The old asymmetric init deliberately shrinks the trailing bank B to std=1e-3,
-so the effective product W = sum_r A_r (x) B_r starts ~100-150x smaller than
-PyTorch's default dense Linear init.  V3 ("calibrated asymmetric init")
-keeps A Xavier-ish and scales B so the effective product matches dense
-default entry variance (1/(3 fan_in)).
+The asymmetric initialization deliberately shrinks the trailing bank B to
+std=1e-3, so the effective product W = sum_r A_r (x) B_r starts ~100-150x
+smaller than PyTorch's default dense Linear initialization.  The calibrated
+asymmetric initialization keeps A Xavier-ish and scales B so the effective
+product matches dense default entry variance (1/(3 fan_in)).
 
 This script measures, without training by default:
   * effective product RMS of every projection vs dense default RMS,

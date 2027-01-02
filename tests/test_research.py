@@ -47,6 +47,22 @@ def test_research_presets_accounting_goals():
     assert st["lowrank_r6"]["ffn_params"] == st["kronecker_cal_r6"]["ffn_params"]
     assert st["lowrank_r6"]["total_params"] == st["kronecker_cal_r6"]["total_params"]
 
+    # architecture variants stay at the same ~724K total storage point
+    arch = {c["name"]: sweep_lm.model_stats(
+                c["ffn"], c["d_ff"], c["ffn_kwargs"], vocab_size=3000)
+            for c in research_sweep.PRESETS["architecture"]["configs"]}
+    target = arch["kron_cal_r6"]["total_params"]
+    for name, stats in arch.items():
+        assert abs(stats["total_params"] - target) / target < 0.001, name
+    # 3 output-scale scalars per block x 2 blocks.
+    assert arch["scale_r6"]["total_params"] == target + 6
+    assert arch["hybrid_r5_d30"]["total_params"] == target
+    assert arch["res_r4_res2"]["total_params"] == target
+    assert arch["hybrid_r5_d30"]["active_macs_per_token_layer"] < \
+        arch["kron_cal_r6"]["active_macs_per_token_layer"]
+    assert arch["res_r4_res2"]["active_macs_per_token_layer"] < \
+        arch["hybrid_r5_d30"]["active_macs_per_token_layer"]
+
 
 def test_research_run_path_and_dry(capsys):
     args = research_sweep.build_parser().parse_args(
@@ -167,6 +183,45 @@ def test_analyze_research_validates_and_writes_tex(tmp_path):
     assert "tabular" in body and "research_pilot.png" not in body
 
 
+def test_analyze_research_architecture_preset_and_figure(tmp_path):
+    results = tmp_path / "research"
+    results.mkdir()
+    cfgs = {c["name"]: c
+            for c in research_sweep.PRESETS["architecture"]["configs"]}
+    ns = research_sweep.build_parser().parse_args(
+        ["--preset", "architecture", "--steps", "200",
+         "--out-dir", str(results)])
+    values = {
+        "kron_cal_r6": 30.0, "monarch_r6": 29.0, "scale_r6": 30.5,
+        "hybrid_r5_d30": 28.5, "res_r4_res2": 31.0,
+    }
+    for name, ppl in values.items():
+        res = _make_result("architecture", cfgs[name], 0, steps=200,
+                           ppl=ppl)
+        with open(research_sweep.run_path(ns, cfgs[name], 0), "w") as f:
+            json.dump(res, f)
+    analysis = analyze_research.analyze_research(
+        str(results), locked_dir=str(tmp_path / "no_locked"))
+    assert analysis["validation"]["checked_files"] == 5
+    assert analysis["validation"]["all_passed"], analysis["validation"]["errors"]
+    cells = analysis["presets"]["architecture"]["200"]["cells"]
+    assert set(cells) == set(values)
+    assert cells["hybrid_r5_d30"]["delta_ppl_vs_anchor"]["mean"] == \
+        pytest.approx(-1.5)
+    assert cells["res_r4_res2"]["delta_ppl_vs_anchor"]["wins"] == 0
+    out = tmp_path / "analysis"
+    out.mkdir()
+    analyze_research.write_csvs(analysis, str(out))
+    analyze_research.write_report(analysis, str(out))
+    report = (out / "REPORT.md").read_text()
+    assert "architecture" in report
+    for name in values:
+        assert name in report
+    figs = analyze_research.make_figures(analysis, str(out))
+    assert any(p.endswith("research_architecture.png") for p in figs)
+    assert any(p.endswith("research_architecture.svg") for p in figs)
+
+
 def test_analyze_research_rejects_dead_experts_and_bad_curve(tmp_path):
     results = tmp_path / "research"
     results.mkdir()
@@ -191,13 +246,13 @@ def test_analyze_research_rejects_dead_experts_and_bad_curve(tmp_path):
     assert any("eval points" in e for e in errs)
 
 
-def test_slow_learning_diagnostic_separates_old_and_calibrated_init():
+def test_slow_learning_diagnostic_separates_asymmetric_and_calibrated_init():
     base = dict(n_experts=8, r_shared=1, top_k=2, jitter=0.1)
-    old, _ = diagnose_slow_learning.run_init_and_grad(
+    asym, _ = diagnose_slow_learning.run_init_and_grad(
         "kronecker_r2", "kronecker", 352, dict(base, rank=2))
     cal, _ = diagnose_slow_learning.run_init_and_grad(
         "kronecker_cal_r2", "kronecker-cal", 352, dict(base, rank=2))
-    assert old["init"]["ratio_mean"] < 0.05
+    assert asym["init"]["ratio_mean"] < 0.05
     assert 0.5 < cal["init"]["ratio_mean"] < 1.5
-    assert cal["grad_groups_l2"]["bank_B"] > 100 * old["grad_groups_l2"]["bank_B"]
-    assert cal["total_params"] == old["total_params"]
+    assert cal["grad_groups_l2"]["bank_B"] > 100 * asym["grad_groups_l2"]["bank_B"]
+    assert cal["total_params"] == asym["total_params"]

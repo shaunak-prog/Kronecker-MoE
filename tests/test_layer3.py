@@ -35,21 +35,22 @@ def test_v2_forward_and_grad_flow():
 
 def test_v2_asymmetric_init_near_zero_output_and_unlocked_C_gradient():
     asym = HierarchicalKroneckerMoEMLP(**V2, init="asymmetric")
-    symm = HierarchicalKroneckerMoEMLP(**V2, init="kaiming")
+    kaiming = HierarchicalKroneckerMoEMLP(**V2, init="kaiming")
     x = torch.randn(12, 64)
-    assert asym(x).norm() < 0.1 * symm(x).norm()
-    # C's step-0 gradient must dwarf the symmetric-noise baseline (the last
-    # factor moves first and the product escapes the saddle). Note the tiny
-    # absolute scales: with THREE multiplicands, products shrink even faster
-    # than in the 2-factor case -- asymmetric init buys ~6 orders of magnitude
-    # of gradient here, which is exactly why deep factorizations need it.
+    assert asym(x).norm() < 0.1 * kaiming(x).norm()
+    # C's step-0 gradient must dwarf the symmetric 0.02-noise baseline (the
+    # last factor moves first and the product escapes the saddle). Note the
+    # tiny absolute scales: with THREE multiplicands, products shrink even
+    # faster than in the 2-factor case -- asymmetric init buys ~6 orders of
+    # magnitude of gradient here, which is exactly why deep factorizations
+    # need it.
     trap = HierarchicalKroneckerMoEMLP(**V2, init="symmetric")
     torch.nn.functional.mse_loss(trap(x), torch.randn_like(x)).backward()
     layer = HierarchicalKroneckerMoEMLP(**V2, init="asymmetric")
     torch.nn.functional.mse_loss(layer(x), torch.randn_like(x)).backward()
     gC_asym = layer.C["gate"].grad.abs().mean()
-    gC_sym = trap.C["gate"].grad.abs().mean()
-    assert gC_asym > 100 * gC_sym
+    gC_trap = trap.C["gate"].grad.abs().mean()
+    assert gC_asym > 100 * gC_trap
 
 
 def test_v2_routing_respects_hierarchy():
